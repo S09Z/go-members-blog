@@ -29,7 +29,7 @@ English).
 | Data | PostgreSQL 17, pgx, sqlc, goose. Neon in production |
 | CSS | Tailwind v4 standalone CLI (generated CSS committed). Visual design is **frozen**: plain, minimal pages until a design is chosen |
 | Architecture | Clean Architecture per feature: domain → usecase → repository / delivery; shared adapters in `infrastructure`; depguard enforces layers |
-| Sign-in | Hand-written GitHub OAuth (state + PKCE, no oauth2 lib) + email/password (argon2id, verify email, reset). Link accounts on shared **verified** email. Passkeys = phase 2 |
+| Sign-in | Hand-written GitHub and Google OAuth (state + PKCE, no oauth2 lib) + email/password (argon2id, verify email, reset). Sessions: 15-min session token renewed by a rotating refresh token (30 days, reuse detection). Link accounts on shared **verified** email. Passkeys = phase 2 |
 | Subscription | Free + one monthly Paid plan, Stripe **test mode**. Access granted only by verified webhooks |
 | Content | Markdown posts, `access: public | members | paid`, embedded with `go:embed`. Gated pages show the excerpt only |
 | Newsletter | Members only, opt-in from account page, PDPA consent recorded, sent by a GitHub Actions job |

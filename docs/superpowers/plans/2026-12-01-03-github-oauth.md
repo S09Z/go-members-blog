@@ -1,8 +1,8 @@
-# GitHub OAuth Implementation Plan
+# GitHub and Google OAuth, with Refresh Tokens — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Members can sign in with GitHub using a hand-written authorization-code flow with `state` and PKCE, and a verified GitHub email links to an existing account or creates a new one.
+**Goal:** Members can sign in with GitHub or Google using a hand-written authorization-code flow with `state` and PKCE; a verified provider email links to an existing account or creates a new one; and sessions renew through a rotating refresh token.
 
 **Architecture:** A `GitHub` infrastructure adapter does the HTTP calls to GitHub (authorize URL, token exchange, user and emails). The `auth` usecase owns the flow decisions (state check, account linking, session creation) and depends only on ports. The adapter is tested against a fake GitHub server in `test/fakes`. GitHub sign-in is disabled on Preview deployments.
 
@@ -22,6 +22,9 @@
 - Only the primary **verified** email from `api.github.com/user/emails` may link or create an account.
 - GitHub sign-in is disabled when `APP_ENV=preview` (routes return 404).
 - Never log the access token, the code, the client secret or the state value.
+- Google: scope `openid email`; only `email_verified = true` links or creates an account.
+- Refresh token: 32-byte `crypto/rand` value, SHA-256 hash stored with `family_id`, 30-day expiry, cookie `refresh` (`HttpOnly; Secure; SameSite=Strict; Path=/auth/refresh`). Each use rotates it; reuse of a used token revokes the family.
+- Session token lifetime is 15 minutes (replaces the Plan 2 30-day sliding session; Task 8 changes Plan 2 code).
 
 ## Review Focus
 
@@ -30,6 +33,8 @@
 3. **Unverified or missing primary email** — a GitHub account whose primary email is unverified must not link to, or create, a member by email. Test: `TestLink_IgnoresUnverifiedEmail` (Task 5).
 4. **Existing email, different provider** — a verified GitHub email matching an existing email/password member links to that member, and no second member is created. Test: `TestLink_VerifiedEmailLinksExistingMember` (Task 5).
 5. **GitHub user renames or changes email** — the same GitHub account (same provider user id) must still find its member after its email changes. Test: `TestLink_FindsByProviderUserIDFirst` (Task 5).
+6. **Refresh token reuse** — a refresh token used twice must revoke its whole family and return 401. Test: `TestRefresh_ReuseRevokesFamily` (Task 9).
+7. **Google unverified email** — a Google account with `email_verified = false` must not link or create. Test: `TestGoogleLink_IgnoresUnverifiedEmail` (Task 7).
 
 ---
 
@@ -143,9 +148,46 @@ Verification: `git log -1 --stat` lists this file only.
 
 ---
 
+### Task 7: Google sign-in
+
+**Files:**
+- Create: `internal/infrastructure/google/client.go` (`AuthorizeURL`, `ExchangeCode`, ID-token claims parsing; ID token signature verified with Google's JWKS, not only decoded)
+- Modify: `internal/auth/delivery/http/github_handler.go` → generic `provider_handler.go` taking a provider name (`github` | `google`); routes `GET /auth/google`, `GET /auth/google/callback`
+- Modify: `test/fakes/github/server.go` → add `test/fakes/google/server.go` (token, JWKS, signed ID token)
+- Test: `internal/auth/usecase/link_test.go` (Google cases), `internal/auth/delivery/http/provider_handler_test.go`
+
+**Interfaces:**
+- Produces: `ProviderProfile{Provider string; ProviderUserID string; Email string; EmailVerified bool}` used by `LinkOAuth` for both providers.
+
+- [ ] **Step 1: Failing tests** — `TestGoogleLink_IgnoresUnverifiedEmail`, `TestGoogle_RejectsBadIDTokenSignature`, `TestGoogle_StateCheckSameAsGitHub`.
+- [ ] **Step 2: Run, see them fail.**
+- [ ] **Step 3: Implement** the Google adapter and generalise the handler.
+- [ ] **Step 4: Run, see them pass.**
+- [ ] **Step 5: Commit** `feat(auth): google sign-in`.
+
+### Task 8: Refresh tokens and 15-minute sessions (changes Plan 2)
+
+**Files:**
+- Create: `db/migrations/00004_refresh_tokens.sql` (`refresh_tokens(token_hash bytea pk, family_id uuid, member_id uuid, expires_at, used_at null, created_at)`; `sessions` gains `family_id uuid`)
+- Modify: `internal/auth/usecase/sessions.go` (session lifetime 15 min, no sliding extend; sign-in creates a family)
+- Create: `internal/auth/usecase/refresh.go` (`Refresh(ctx, rawRefresh) (sessionToken, refreshToken, error)`, reuse detection)
+- Modify: `internal/auth/delivery/http/handler.go` (set `refresh` cookie on sign-in; `POST /auth/refresh` route; sign-out deletes the family)
+- Test: `internal/auth/usecase/refresh_test.go`, `internal/auth/delivery/http/refresh_handler_test.go`
+
+**Interfaces:**
+- Produces: `POST /auth/refresh` → 200 with new cookies, or 401.
+
+- [ ] **Step 1: Failing tests** — `TestRefresh_RotatesToken`, `TestRefresh_ReuseRevokesFamily` (Review Focus 6), `TestSession_ExpiresAfter15Minutes`.
+- [ ] **Step 2: Run, see them fail.**
+- [ ] **Step 3: Implement** the migration, usecase and handler changes. Update the Plan 2 tests that assumed the 30-day sliding session.
+- [ ] **Step 4: Run the full suite with `TEST_DATABASE_URL`; `make lint` 0 issues.**
+- [ ] **Step 5: Commit** `feat(auth): refresh tokens and 15-minute sessions`.
+
+---
+
 ## Phase 3 — Hardening and records
 
-### Task 7: Rate limit, ASVS rows, end-to-end test
+### Task 9: Rate limit, ASVS rows, end-to-end test
 
 **Files:**
 - Modify: `internal/delivery/http/authlimits.go` (add `GitHubCallbackRule`)
@@ -164,4 +206,5 @@ Verification: `git log -1 --stat` lists this file only.
 
 - **Spec coverage:** the flow (steps 1–4 of the spec), PKCE and state, verified-email linking, Preview gate, and the ASVS OAuth rows are each covered by a task.
 - **Not in this plan:** billing (Plan 4), newsletter (Plan 5), passkeys (Plan 7).
+- **Spec change:** the spec's Sessions and sign-in sections were updated for Google and refresh tokens on this branch, owner-approved in chat.
 - **Open decision:** the spec leaves the Preview gate as "builder's call"; this plan uses a 404 on `APP_ENV=preview`.

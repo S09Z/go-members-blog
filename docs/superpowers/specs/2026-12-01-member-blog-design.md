@@ -157,12 +157,30 @@ they wrote each step, and the blog actually works end to end locally.
 - Random 32-byte session token in an `HttpOnly`, `Secure`, `SameSite=Lax`
   cookie (HTTPS works locally through Caddy, so `Secure` is always on). The DB stores only a SHA-256 hash of the token.
 - Session middleware loads the member on each request into the request
-  context. Sessions expire (e.g. 30 days, sliding).
-- Session ID rotates on sign-in. Sign-out deletes the DB row.
+  context. The session token expires after **15 minutes** of life. It is
+  renewed with a refresh token, not by sliding.
+- **Refresh token:** random 32-byte token in an `HttpOnly`, `Secure`,
+  `SameSite=Strict` cookie named `refresh`, scoped to `Path=/auth/refresh` so
+  the browser sends it only to the refresh endpoint. The DB stores its SHA-256
+  hash with a 30-day expiry and a `family_id` (one per sign-in).
+- **Rotation:** each `POST /auth/refresh` returns a new session token and a new
+  refresh token and marks the old refresh token used. Reuse of a used refresh
+  token revokes every token in its family (reuse detection) and returns 401.
+- Session ID rotates on sign-in. Sign-out deletes the session and refresh
+  rows of the family.
 - CSRF: `SameSite=Lax` plus cross-origin request protection on every
   non-GET request (see Security libraries).
 
-### GitHub OAuth (hand-written)
+### Google and GitHub OAuth (hand-written)
+Both providers use the same hand-written authorization-code flow with `state`
+and PKCE; the provider adapters differ only in URLs, scopes and profile fields.
+
+**Google:** scope `openid email`; authorize at
+`accounts.google.com/o/oauth2/v2/auth`, token at `oauth2.googleapis.com/token`,
+profile from the ID token's `sub`, `email` and `email_verified` claims. Only
+`email_verified = true` may link or create an account.
+
+**GitHub:**
 1. `GET /auth/github` — generate random `state` (and PKCE verifier), store in a
    short-lived cookie, redirect to `github.com/login/oauth/authorize` with
    `scope=read:user user:email`.
