@@ -32,6 +32,8 @@ func TestLoad_Defaults(t *testing.T) {
 	t.Setenv("APP_ENV", "development")
 	t.Setenv("BASE_URL", "https://blog.localhost")
 	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("GITHUB_CLIENT_ID", "id")
+	t.Setenv("GITHUB_CLIENT_SECRET", "secret")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -88,6 +90,8 @@ func baseEnv(t *testing.T) {
 	t.Setenv("MAIL_FROM", "")
 	t.Setenv("SMTP_ADDR", "")
 	t.Setenv("RESEND_API_KEY", "")
+	t.Setenv("GITHUB_CLIENT_ID", "id")
+	t.Setenv("GITHUB_CLIENT_SECRET", "secret")
 }
 
 func TestConfig_MailDriverRequired(t *testing.T) {
@@ -130,6 +134,50 @@ func TestConfig_MailValidation(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("want error naming %s, got %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestConfig_GitHubValidation(t *testing.T) {
+	const secret = "s3cr3t-value"
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string // empty = ok
+	}{
+		{"development ok", map[string]string{"APP_ENV": "development", "GITHUB_CLIENT_ID": "id", "GITHUB_CLIENT_SECRET": secret}, ""},
+		{"development none", map[string]string{"APP_ENV": "development", "GITHUB_CLIENT_ID": "", "GITHUB_CLIENT_SECRET": ""}, "GITHUB_CLIENT_ID"},
+		{"development no secret", map[string]string{"APP_ENV": "development", "GITHUB_CLIENT_ID": "id", "GITHUB_CLIENT_SECRET": ""}, "GITHUB_CLIENT_SECRET"},
+		{"production ok", map[string]string{"APP_ENV": "production", "GITHUB_CLIENT_ID": "id", "GITHUB_CLIENT_SECRET": secret}, ""},
+		{"production none", map[string]string{"APP_ENV": "production", "GITHUB_CLIENT_ID": "", "GITHUB_CLIENT_SECRET": ""}, "GITHUB_CLIENT_ID"},
+		{"production no id", map[string]string{"APP_ENV": "production", "GITHUB_CLIENT_ID": "", "GITHUB_CLIENT_SECRET": secret}, "GITHUB_CLIENT_ID"},
+		{"preview none ok", map[string]string{"APP_ENV": "preview", "GITHUB_CLIENT_ID": "", "GITHUB_CLIENT_SECRET": ""}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			baseEnv(t)
+			t.Setenv("MAIL_DRIVER", "smtp")
+			t.Setenv("MAIL_FROM", "a@b.c")
+			t.Setenv("SMTP_ADDR", "localhost:1025")
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := config.Load()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				if cfg.GitHubClientID != tt.env["GITHUB_CLIENT_ID"] || cfg.GitHubClientSecret != tt.env["GITHUB_CLIENT_SECRET"] {
+					t.Errorf("github fields not loaded: %+v", cfg)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("want error naming %s, got %v", tt.wantErr, err)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error leaks the secret value: %v", err)
 			}
 		})
 	}
