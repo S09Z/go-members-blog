@@ -1,6 +1,6 @@
 module github.com/s09z/go-members-blog
 
-go 1.26.0
+go 1.26.11
 
 tool (
 	github.com/a-h/templ/cmd/templ
