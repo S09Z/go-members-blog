@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/caarlos0/env/v11"
@@ -15,6 +16,11 @@ type Config struct {
 	BaseURL           string `env:"BASE_URL,required,notEmpty"` // https://blog.localhost
 	DatabaseURL       string `env:"DATABASE_URL,required,notEmpty"`
 	TrustProxyHeaders bool   `env:"TRUST_PROXY_HEADERS" envDefault:"false"`
+
+	MailDriver   string `env:"MAIL_DRIVER"` // smtp|resend; validated in Load
+	MailFrom     string `env:"MAIL_FROM"`
+	SMTPAddr     string `env:"SMTP_ADDR"`      // required when MailDriver=smtp
+	ResendAPIKey string `env:"RESEND_API_KEY"` // required when MailDriver=resend; secret, never log
 }
 
 // Load reads the configuration from the process environment.
@@ -28,7 +34,29 @@ func Load() (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("load config: APP_ENV must be development, preview or production, got %q", c.Env)
 	}
+	if err := c.validateMail(); err != nil {
+		return Config{}, fmt.Errorf("load config: %w", err)
+	}
 	return c, nil
+}
+
+func (c Config) validateMail() error {
+	switch c.MailDriver {
+	case "smtp":
+		if c.SMTPAddr == "" {
+			return errors.New("SMTP_ADDR is required when MAIL_DRIVER=smtp")
+		}
+	case "resend":
+		if c.ResendAPIKey == "" {
+			return errors.New("RESEND_API_KEY is required when MAIL_DRIVER=resend")
+		}
+	default:
+		return fmt.Errorf("MAIL_DRIVER must be smtp or resend, got %q", c.MailDriver)
+	}
+	if c.MailFrom == "" {
+		return errors.New("MAIL_FROM is required")
+	}
+	return nil
 }
 
 // IsProduction reports whether the app runs in the production environment.

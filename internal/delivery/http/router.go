@@ -21,10 +21,12 @@ type RouterDeps struct {
 	Errors  *httperr.Renderer
 	Modules []Module
 	Health  http.HandlerFunc
+	// Session loads the signed-in member into the request context. Optional.
+	Session func(http.Handler) http.Handler
 }
 
 // NewRouter builds the full handler: RequestID → Logger → SecurityHeaders →
-// Recover → CrossOrigin → mux. Recover sits inside SecurityHeaders so error
+// Recover → CrossOrigin → Session → mux. Recover sits inside SecurityHeaders so error
 // pages carry the security headers and a valid script nonce.
 func NewRouter(d RouterDeps) http.Handler {
 	mux := http.NewServeMux()
@@ -36,6 +38,9 @@ func NewRouter(d RouterDeps) http.Handler {
 	mux.HandleFunc("/", d.Errors.NotFound)
 
 	var h http.Handler = mux
+	if d.Session != nil {
+		h = d.Session(h)
+	}
 	h = middleware.CrossOrigin(h)
 	h = middleware.Recover(d.Logger, d.Errors)(h)
 	h = middleware.SecurityHeaders(h)

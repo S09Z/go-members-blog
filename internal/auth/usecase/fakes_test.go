@@ -1,0 +1,243 @@
+package usecase
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
+	member "github.com/s09z/go-members-blog/internal/member/domain"
+)
+
+type txKey struct{}
+
+// fakeTx runs fn and marks the context so fakes can record whether a write
+// happened inside the transaction.
+type fakeTx struct{ calls int }
+
+func (f *fakeTx) WithinTx(ctx context.Context, fn func(context.Context) error) error {
+	f.calls++
+	return fn(context.WithValue(ctx, txKey{}, true))
+}
+
+func inTx(ctx context.Context) bool { v, _ := ctx.Value(txKey{}).(bool); return v }
+
+type fakeClock struct{ t time.Time }
+
+func (c *fakeClock) Now() time.Time { return c.t }
+
+// fakeHasher is reversible on purpose: "h:"+password. Verify calls are counted.
+type fakeHasher struct{ verifies int }
+
+func (*fakeHasher) Hash(p string) (string, error) { return "h:" + p, nil }
+func (h *fakeHasher) Verify(p, enc string) (bool, error) {
+	h.verifies++
+	return enc == "h:"+p, nil
+}
+
+type fakeBreach struct {
+	breached map[string]bool
+	err      error
+}
+
+func (b *fakeBreach) IsBreached(_ context.Context, p string) (bool, error) {
+	return b.breached[p], b.err
+}
+
+type fakeMailer struct {
+	sent []Message
+	err  error
+}
+
+func (m *fakeMailer) Send(_ context.Context, msg Message) error {
+	if m.err != nil {
+		return m.err
+	}
+	m.sent = append(m.sent, msg)
+	return nil
+}
+
+// lastToken extracts token=... from the last mail body.
+func (m *fakeMailer) lastToken(t *testing.T) string {
+	t.Helper()
+	if len(m.sent) == 0 {
+		t.Fatal("no mail sent")
+	}
+	body := m.sent[len(m.sent)-1].TextBody
+	_, rest, ok := strings.Cut(body, "token=")
+	if !ok {
+		t.Fatalf("no token in mail: %q", body)
+	}
+	return strings.Fields(rest)[0]
+}
+
+type fakeMembers struct {
+	byID map[string]member.Member
+	ops  []string
+}
+
+func newFakeMembers() *fakeMembers { return &fakeMembers{byID: map[string]member.Member{}} }
+
+func (f *fakeMembers) Create(_ context.Context, m member.Member) error {
+	for _, e := range f.byID {
+		if strings.EqualFold(e.Email, m.Email) {
+			return member.ErrEmailTaken
+		}
+	}
+	f.byID[m.ID] = m
+	return nil
+}
+func (f *fakeMembers) ByEmail(_ context.Context, email string) (member.Member, error) {
+	for _, e := range f.byID {
+		if strings.EqualFold(e.Email, email) {
+			return e, nil
+		}
+	}
+	return member.Member{}, member.ErrMemberNotFound
+}
+func (f *fakeMembers) ByID(_ context.Context, id uuid.UUID) (member.Member, error) {
+	m, ok := f.byID[id.String()]
+	if !ok {
+		return member.Member{}, member.ErrMemberNotFound
+	}
+	return m, nil
+}
+func (f *fakeMembers) MarkVerified(ctx context.Context, id uuid.UUID, at time.Time) error {
+	m := f.byID[id.String()]
+	m.EmailVerifiedAt = &at
+	f.byID[id.String()] = m
+	f.ops = append(f.ops, opName("MarkVerified", ctx))
+	return nil
+}
+func (f *fakeMembers) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string) error {
+	m := f.byID[id.String()]
+	m.PasswordHash = hash
+	f.byID[id.String()] = m
+	f.ops = append(f.ops, opName("SetPasswordHash", ctx))
+	return nil
+}
+
+func opName(n string, ctx context.Context) string {
+	if inTx(ctx) {
+		return n + "(tx)"
+	}
+	return n
+}
+
+type fakeSessions struct {
+	rows map[string]authdomain.Session // key: string(hash)
+	ops  []string
+}
+
+func newFakeSessions() *fakeSessions { return &fakeSessions{rows: map[string]authdomain.Session{}} }
+
+func (f *fakeSessions) Create(_ context.Context, h []byte, id uuid.UUID, created, expires time.Time) error {
+	f.rows[string(h)] = authdomain.Session{TokenHash: h, MemberID: id.String(), CreatedAt: created, ExpiresAt: expires}
+	return nil
+}
+func (f *fakeSessions) ByHash(_ context.Context, h []byte, now time.Time) (authdomain.Session, error) {
+	s, ok := f.rows[string(h)]
+	if !ok || !s.ExpiresAt.After(now) {
+		return authdomain.Session{}, authdomain.ErrSessionNotFound
+	}
+	return s, nil
+}
+func (f *fakeSessions) Extend(_ context.Context, h []byte, exp time.Time) error {
+	s := f.rows[string(h)]
+	s.ExpiresAt = exp
+	f.rows[string(h)] = s
+	return nil
+}
+func (f *fakeSessions) Delete(_ context.Context, h []byte) error {
+	delete(f.rows, string(h))
+	return nil
+}
+func (f *fakeSessions) DeleteAllForMember(ctx context.Context, id uuid.UUID) error {
+	for k, s := range f.rows {
+		if s.MemberID == id.String() {
+			delete(f.rows, k)
+		}
+	}
+	f.ops = append(f.ops, opName("DeleteAllForMember", ctx))
+	return nil
+}
+
+type fakeTokens struct {
+	rows []*authdomain.EmailToken
+	ops  []string
+}
+
+func (f *fakeTokens) Create(_ context.Context, t authdomain.EmailToken) error {
+	f.rows = append(f.rows, &t)
+	return nil
+}
+
+// ByHash mirrors the real repository: used, expired, wrong-purpose and
+// unknown tokens are all ErrTokenInvalid.
+func (f *fakeTokens) ByHash(_ context.Context, h []byte, p authdomain.Purpose, now time.Time) (authdomain.EmailToken, error) {
+	for _, r := range f.rows {
+		if bytes.Equal(r.TokenHash, h) && r.Purpose == p && r.UsedAt == nil && r.ExpiresAt.After(now) {
+			return *r, nil
+		}
+	}
+	return authdomain.EmailToken{}, authdomain.ErrTokenInvalid
+}
+func (f *fakeTokens) MarkUsed(ctx context.Context, h []byte, at time.Time) error {
+	for _, r := range f.rows {
+		if bytes.Equal(r.TokenHash, h) && r.UsedAt == nil {
+			r.UsedAt = &at
+			f.ops = append(f.ops, opName("MarkUsed", ctx))
+			return nil
+		}
+	}
+	return authdomain.ErrTokenUsed
+}
+func (f *fakeTokens) DeleteForMember(_ context.Context, id uuid.UUID, p authdomain.Purpose) error {
+	kept := f.rows[:0]
+	for _, r := range f.rows {
+		if r.MemberID != id.String() || r.Purpose != p {
+			kept = append(kept, r)
+		}
+	}
+	f.rows = kept
+	return nil
+}
+
+// env bundles a Service with its fakes.
+type env struct {
+	svc      *Service
+	members  *fakeMembers
+	sessions *fakeSessions
+	tokens   *fakeTokens
+	hasher   *fakeHasher
+	breach   *fakeBreach
+	mailer   *fakeMailer
+	clock    *fakeClock
+	tx       *fakeTx
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{
+		members: newFakeMembers(), sessions: newFakeSessions(), tokens: &fakeTokens{},
+		hasher: &fakeHasher{}, breach: &fakeBreach{breached: map[string]bool{}},
+		mailer: &fakeMailer{}, clock: &fakeClock{t: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)},
+		tx: &fakeTx{},
+	}
+	svc, err := NewService(e.members, e.sessions, e.tokens, e.hasher, e.breach, e.mailer, e.clock, e.tx, "https://blog.test/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc = svc
+	e.hasher.verifies = 0 // ignore the dummy hash made at construction
+	return e
+}
+
+var errBoom = errors.New("boom")
+
+const goodPassword = "correct horse battery"

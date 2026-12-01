@@ -91,3 +91,22 @@ func TestRouter_StaticRejectsOddNames(t *testing.T) {
 		}
 	}
 }
+
+func TestRouter_RunsSessionMiddleware(t *testing.T) {
+	l := slog.New(slog.NewTextHandler(io.Discard, nil))
+	called := false
+	h := delivery.NewRouter(delivery.RouterDeps{
+		Logger: l, Errors: httperr.New(l),
+		Health: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") },
+		Session: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				next.ServeHTTP(w, r)
+			})
+		},
+	})
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if !called {
+		t.Fatal("session middleware not applied")
+	}
+}

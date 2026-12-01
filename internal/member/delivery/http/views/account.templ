@@ -1,0 +1,40 @@
+// Package memberviews holds the templ views for the member feature.
+package memberviews
+
+import (
+	sharedviews "github.com/s09z/go-members-blog/internal/delivery/http/views"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+)
+
+// Account renders the account page: email, verification status and sign-out.
+// notice is an optional confirmation line shown above the details.
+templ Account(m *memberdomain.Member, notice string) {
+	@sharedviews.Layout("Account", m) {
+		<h1 class="text-3xl font-semibold">Account</h1>
+		if notice != "" {
+			<p role="status" class="mt-4">{ notice }</p>
+		}
+		<dl class="mt-6 space-y-4">
+			<div>
+				<dt class="text-sm">Email</dt>
+				<dd>{ m.Email }</dd>
+			</div>
+			<div>
+				<dt class="text-sm">Status</dt>
+				if m.IsVerified() {
+					<dd>Email verified</dd>
+				} else {
+					<dd>
+						Verify your email: we sent a link when you signed up.
+						<form method="post" action="/account/resend-verification" class="mt-2">
+							<button type="submit" class="underline">Send the link again</button>
+						</form>
+					</dd>
+				}
+			</div>
+		</dl>
+		<form method="post" action="/signout" class="mt-8">
+			<button type="submit" class="underline">Sign out</button>
+		</form>
+	}
+}

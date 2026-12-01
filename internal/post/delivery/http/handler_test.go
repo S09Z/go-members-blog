@@ -105,7 +105,7 @@ func TestPostPage_MembersHidesBody(t *testing.T) {
 }
 
 func TestPostPage_MemberSeesMembersBodyButNotPaid(t *testing.T) {
-	free := &memberdomain.Member{ID: 1, Name: "Free", Tier: memberdomain.TierFree}
+	free := &memberdomain.Member{ID: "1", Name: "Free", Tier: memberdomain.TierFree}
 	h := router(t, free)
 	_, members := get(t, h, "/posts/rebuilding-my-budget-app")
 	if !strings.Contains(members, "BODY-MARKER-MEMBERS") {
@@ -118,7 +118,7 @@ func TestPostPage_MemberSeesMembersBodyButNotPaid(t *testing.T) {
 }
 
 func TestPostPage_PaidMemberSeesPaidBody(t *testing.T) {
-	m := &memberdomain.Member{ID: 2, Name: "Pat", Tier: memberdomain.TierPaid}
+	m := &memberdomain.Member{ID: "2", Name: "Pat", Tier: memberdomain.TierPaid}
 	_, body := get(t, router(t, m), "/posts/why-i-cancelled-everything")
 	if !strings.Contains(body, "BODY-MARKER-PAID") {
 		t.Error("a paid member should read paid posts")
