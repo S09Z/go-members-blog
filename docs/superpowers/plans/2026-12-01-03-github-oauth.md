@@ -23,6 +23,7 @@
 - GitHub sign-in is disabled when `APP_ENV=preview` (routes return 404).
 - Never log the access token, the code, the client secret or the state value.
 - Google: scope `openid email`; only `email_verified = true` links or creates an account.
+- Both providers: link by email only to a member whose own email is verified (`email_verified_at` set). Spec: unverified members are not linked to OAuth accounts.
 - Refresh token: 32-byte `crypto/rand` value, SHA-256 hash stored with `family_id`, 30-day expiry, cookie `refresh` (`HttpOnly; Secure; SameSite=Strict; Path=/auth/refresh`). Each use rotates it; reuse of a used token revokes the family.
 - Session token lifetime is 15 minutes (replaces the Plan 2 30-day sliding session; Task 8 changes Plan 2 code).
 
@@ -31,10 +32,11 @@
 1. **Missing or mismatched state** — callback with no state cookie, a different state, or a reused state must fail before any token exchange. Test: `TestCallback_RejectsStateMismatch` (Task 4).
 2. **Replayed callback** — the same code or state used twice must fail on the second use. Test: `TestCallback_StateIsSingleUse` (Task 4).
 3. **Unverified or missing primary email** — a GitHub account whose primary email is unverified must not link to, or create, a member by email. Test: `TestLink_IgnoresUnverifiedEmail` (Task 5).
-4. **Existing email, different provider** — a verified GitHub email matching an existing email/password member links to that member, and no second member is created. Test: `TestLink_VerifiedEmailLinksExistingMember` (Task 5).
+4. **Existing email, different provider** — a verified GitHub email matching an existing email/password member whose email is verified links to that member, and no second member is created. Test: `TestLink_VerifiedEmailLinksExistingMember` (Task 5).
 5. **GitHub user renames or changes email** — the same GitHub account (same provider user id) must still find its member after its email changes. Test: `TestLink_FindsByProviderUserIDFirst` (Task 5).
 6. **Refresh token reuse** — a refresh token used twice must revoke its whole family and return 401. Test: `TestRefresh_ReuseRevokesFamily` (Task 9).
 7. **Google unverified email** — a Google account with `email_verified = false` must not link or create. Test: `TestGoogleLink_IgnoresUnverifiedEmail` (Task 7).
+8. **Unverified local account with the same email (pre-hijacking)** — someone signs up with another person's email and never verifies it; the real owner then signs in with the provider. The sign-in must be rejected: no link, no new member, no session. Test: `TestLink_RejectsUnverifiedExistingMember` (Task 5).
 
 ---
 
@@ -122,9 +124,14 @@ Verification: `git log -1 --stat` lists this file only.
 
 **Interfaces:**
 - Consumes: `GitHubProfile{ProviderUserID string; PrimaryVerifiedEmail string; PrimaryVerified bool}`.
-- Rules: look up by `(github, provider_user_id)` first; else by verified email (link, insert `oauth_accounts`); else create a verified member with no password and insert `oauth_accounts`. Unverified email never links or creates.
+- Rules: look up by `(github, provider_user_id)` first; else, for a verified provider email, look up the member with that email:
+  - member's `email_verified_at` is set → link (insert `oauth_accounts`);
+  - member's `email_verified_at` is null → return `authdomain.ErrOAuthEmailUnverified` and write nothing (the provider proves who owns the mailbox, not who set that account's password);
+  - no member → create a verified member with no password and insert `oauth_accounts`.
+  An unverified provider email never links or creates.
+- The error page for `ErrOAuthEmailUnverified` tells the person to verify that account's email first (Task 6 maps the error; Task 7 reuses the same rules).
 
-- [ ] **Step 1: Failing tests** — the three `TestLink_*` cases in Review Focus items 3–5, plus `TestLink_CreatesNewMemberWhenNoMatch`.
+- [ ] **Step 1: Failing tests** — the `TestLink_*` cases in Review Focus items 3–5 and 8, plus `TestLink_CreatesNewMemberWhenNoMatch`.
 - [ ] **Step 2: Run, see them fail.**
 - [ ] **Step 3: Implement** `LinkGitHub` with the lookup order above, inside a transaction.
 - [ ] **Step 4: Run, see them pass.**
