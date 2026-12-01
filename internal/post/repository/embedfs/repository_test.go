@@ -8,9 +8,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/s09z/go-member-blog-app/content"
-	"github.com/s09z/go-member-blog-app/internal/post/domain"
-	"github.com/s09z/go-member-blog-app/internal/post/repository/embedfs"
+	"github.com/s09z/go-members-blog/content"
+	"github.com/s09z/go-members-blog/internal/post/domain"
+	"github.com/s09z/go-members-blog/internal/post/repository/embedfs"
 )
 
 const hello = "---\ntitle: Hello\nslug: hello\ndate: 2026-11-30\naccess: public\n---\nFirst para.\n\nSECOND para.\n"

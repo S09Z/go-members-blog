@@ -18,7 +18,7 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 
-	"github.com/s09z/go-member-blog-app/internal/post/domain"
+	"github.com/s09z/go-members-blog/internal/post/domain"
 )
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)

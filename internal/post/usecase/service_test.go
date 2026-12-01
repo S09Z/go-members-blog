@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	memberdomain "github.com/s09z/go-member-blog-app/internal/member/domain"
-	"github.com/s09z/go-member-blog-app/internal/post/domain"
-	"github.com/s09z/go-member-blog-app/internal/post/usecase"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+	"github.com/s09z/go-members-blog/internal/post/domain"
+	"github.com/s09z/go-members-blog/internal/post/usecase"
 )
 
 type fakeRepo struct{ posts []domain.Post }

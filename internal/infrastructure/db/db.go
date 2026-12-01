@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
-	"github.com/s09z/go-member-blog-app/db/migrations"
+	"github.com/s09z/go-members-blog/db/migrations"
 )
 
 // Open creates a connection pool and pings it before returning.

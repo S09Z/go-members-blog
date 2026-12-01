@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/s09z/go-member-blog-app/internal/infrastructure/config"
+	"github.com/s09z/go-members-blog/internal/infrastructure/config"
 )
 
 func TestLoad_RequiresBaseURLAndDatabaseURL(t *testing.T) {

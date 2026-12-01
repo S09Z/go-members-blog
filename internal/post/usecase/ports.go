@@ -4,7 +4,7 @@ package usecase
 import (
 	"context"
 
-	"github.com/s09z/go-member-blog-app/internal/post/domain"
+	"github.com/s09z/go-members-blog/internal/post/domain"
 )
 
 // Repository is where posts come from.

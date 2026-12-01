@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/s09z/go-member-blog-app/internal/infrastructure/db/sqlc"
+	"github.com/s09z/go-members-blog/internal/infrastructure/db/sqlc"
 )
 
 func tableExists(t *testing.T, pool *pgxpool.Pool, name string) bool {

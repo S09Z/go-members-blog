@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/s09z/go-member-blog-app/internal/infrastructure/clock"
-	"github.com/s09z/go-member-blog-app/internal/infrastructure/db"
-	"github.com/s09z/go-member-blog-app/internal/infrastructure/ratelimit"
+	"github.com/s09z/go-members-blog/internal/infrastructure/clock"
+	"github.com/s09z/go-members-blog/internal/infrastructure/db"
+	"github.com/s09z/go-members-blog/internal/infrastructure/ratelimit"
 )
 
 var t0 = time.Date(2026, 12, 1, 10, 0, 30, 0, time.UTC)

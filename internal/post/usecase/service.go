@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sort"
 
-	memberdomain "github.com/s09z/go-member-blog-app/internal/member/domain"
-	"github.com/s09z/go-member-blog-app/internal/post/domain"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+	"github.com/s09z/go-members-blog/internal/post/domain"
 )
 
 // PostView is a post as a particular viewer may see it. When Full is false the

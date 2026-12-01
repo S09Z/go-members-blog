@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/s09z/go-member-blog-app/internal/infrastructure/clock"
-	"github.com/s09z/go-member-blog-app/internal/infrastructure/db"
-	"github.com/s09z/go-member-blog-app/internal/infrastructure/db/sqlc"
+	"github.com/s09z/go-members-blog/internal/infrastructure/clock"
+	"github.com/s09z/go-members-blog/internal/infrastructure/db"
+	"github.com/s09z/go-members-blog/internal/infrastructure/db/sqlc"
 )
 
 // Limiter counts hits per key per fixed time window.

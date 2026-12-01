@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/s09z/go-member-blog-app/internal/infrastructure/config"
+	"github.com/s09z/go-members-blog/internal/infrastructure/config"
 )
 
 func main() {

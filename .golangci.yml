@@ -31,11 +31,11 @@ linters:
             - "**/domain/*.go"
           allow:
             - $gostd
-            - github.com/s09z/go-member-blog-app/internal/member/domain
-            - github.com/s09z/go-member-blog-app/internal/auth/domain
-            - github.com/s09z/go-member-blog-app/internal/billing/domain
-            - github.com/s09z/go-member-blog-app/internal/post/domain
-            - github.com/s09z/go-member-blog-app/internal/newsletter/domain
+            - github.com/s09z/go-members-blog/internal/member/domain
+            - github.com/s09z/go-members-blog/internal/auth/domain
+            - github.com/s09z/go-members-blog/internal/billing/domain
+            - github.com/s09z/go-members-blog/internal/post/domain
+            - github.com/s09z/go-members-blog/internal/newsletter/domain
           deny:
             - pkg: net/http
               desc: domain must stay free of HTTP
@@ -56,29 +56,29 @@ linters:
               desc: use cases must not depend on SQL
             - pkg: github.com/jackc/pgx
               desc: use cases must not depend on the database driver
-            - pkg: github.com/s09z/go-member-blog-app/internal/infrastructure
+            - pkg: github.com/s09z/go-members-blog/internal/infrastructure
               desc: use cases must not import infrastructure; declare a port instead
-            - pkg: github.com/s09z/go-member-blog-app/internal/delivery
+            - pkg: github.com/s09z/go-members-blog/internal/delivery
               desc: use cases must not import delivery
-            - pkg: github.com/s09z/go-member-blog-app/internal/member/repository
+            - pkg: github.com/s09z/go-members-blog/internal/member/repository
               desc: use cases must not import repositories
-            - pkg: github.com/s09z/go-member-blog-app/internal/auth/repository
+            - pkg: github.com/s09z/go-members-blog/internal/auth/repository
               desc: use cases must not import repositories
-            - pkg: github.com/s09z/go-member-blog-app/internal/billing/repository
+            - pkg: github.com/s09z/go-members-blog/internal/billing/repository
               desc: use cases must not import repositories
-            - pkg: github.com/s09z/go-member-blog-app/internal/post/repository
+            - pkg: github.com/s09z/go-members-blog/internal/post/repository
               desc: use cases must not import repositories
-            - pkg: github.com/s09z/go-member-blog-app/internal/newsletter/repository
+            - pkg: github.com/s09z/go-members-blog/internal/newsletter/repository
               desc: use cases must not import repositories
-            - pkg: github.com/s09z/go-member-blog-app/internal/member/delivery
+            - pkg: github.com/s09z/go-members-blog/internal/member/delivery
               desc: use cases must not import delivery
-            - pkg: github.com/s09z/go-member-blog-app/internal/auth/delivery
+            - pkg: github.com/s09z/go-members-blog/internal/auth/delivery
               desc: use cases must not import delivery
-            - pkg: github.com/s09z/go-member-blog-app/internal/billing/delivery
+            - pkg: github.com/s09z/go-members-blog/internal/billing/delivery
               desc: use cases must not import delivery
-            - pkg: github.com/s09z/go-member-blog-app/internal/post/delivery
+            - pkg: github.com/s09z/go-members-blog/internal/post/delivery
               desc: use cases must not import delivery
-            - pkg: github.com/s09z/go-member-blog-app/internal/newsletter/delivery
+            - pkg: github.com/s09z/go-members-blog/internal/newsletter/delivery
               desc: use cases must not import delivery
   exclusions:
     generated: lax

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	memberdomain "github.com/s09z/go-member-blog-app/internal/member/domain"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
 )
 
 // Access says who may read a post in full.

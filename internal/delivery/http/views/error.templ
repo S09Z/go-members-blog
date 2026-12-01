@@ -1,0 +1,14 @@
+package views
+
+import "strconv"
+
+// ErrorPage renders a friendly error. It never receives internal error text.
+templ ErrorPage(status int, message string, requestID string) {
+	@Layout(strconv.Itoa(status)+" "+message, nil) {
+		<h1 class="text-2xl font-semibold">{ strconv.Itoa(status) } · { message }</h1>
+		if requestID != "" {
+			<p class="mt-4 text-sm text-neutral-600">Request ID: <code>{ requestID }</code></p>
+		}
+		<p class="mt-6"><a href="/" class="underline">Back to the blog</a></p>
+	}
+}

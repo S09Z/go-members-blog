@@ -1,0 +1,40 @@
+package views
+
+import (
+	"github.com/s09z/go-members-blog/internal/delivery/http/static"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+)
+
+// htmxConfig turns off features that need 'unsafe-eval' or inline styles, so
+// the strict Content-Security-Policy keeps working.
+const htmxConfig = `{"allowEval":false,"includeIndicatorStyles":false}`
+
+// Layout is the page shell. viewer is nil for an anonymous visitor.
+templ Layout(title string, viewer *memberdomain.Member) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="htmx-config" content={ htmxConfig }/>
+			<title>{ title }</title>
+			<link rel="stylesheet" href={ static.URL("app.css") }/>
+			<script src={ static.URL("htmx.min.js") } nonce={ templ.GetNonce(ctx) } defer></script>
+		</head>
+		<body class="bg-white text-neutral-900 antialiased">
+			<header class="mx-auto flex max-w-2xl items-center justify-between px-4 py-6">
+				<a href="/" class="font-semibold">Member Blog</a>
+				<nav>
+					if viewer == nil {
+						<a href="/signin" class="underline">Sign in</a>
+					} else {
+						<a href="/account" class="underline">{ viewer.Name }</a>
+					}
+				</nav>
+			</header>
+			<main class="mx-auto max-w-2xl px-4 pb-16">
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
