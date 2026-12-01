@@ -16,6 +16,9 @@ var (
 	ErrSessionNotFound = errors.New("session not found")
 	// ErrInvalidCredentials is the single answer for unknown email and wrong password.
 	ErrInvalidCredentials = errors.New("invalid credentials")
+	// ErrOAuthCallback means an OAuth callback does not belong to a sign-in this
+	// browser started (state mismatch) or carries no code.
+	ErrOAuthCallback = errors.New("oauth callback rejected")
 )
 
 // ErrBreachedPassword means the password appears in a known breach corpus.
