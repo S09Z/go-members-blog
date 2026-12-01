@@ -47,9 +47,9 @@ English).
 - [x] Plan 2 — Email + password auth: built and reviewed on branch
       `feat/email-password-auth` (commits ad71f08..7d9a93c)
       Verification: integration flow test passes with `TEST_DATABASE_URL`; `make lint`
-      0 issues; `make check-generated` passes; `make vuln` **FAILS** on 31 Go
-      standard-library vulnerabilities fixed in go1.26.9–1.26.11 (project pins go1.26.0;
-      toolchain bump is an owner decision). **Not yet merged to main or deployed**; the
+      0 issues; `make check-generated` passes; `make vuln` passes since PR #21 moved
+      `go.mod` from go1.26.0 to 1.26.11 (re-run on `development` 2026-12-01: no
+      vulnerabilities found). **Not yet merged to main or deployed**; the
       owner to-do list below is still open.
 - [ ] Plans 3–7: not yet written (written one at a time, after the previous ships)
 
@@ -82,13 +82,58 @@ auth and billing plans (2–4).
     spec wording (spec says "sliding").
   - `GET /verify` consumes the single-use token; email link scanners can burn it.
     Decide: keep it, or add a GET page with a POST confirm.
-  - Go toolchain: bump go.mod to a go1.26.x that fixes the stdlib
-    vulnerabilities (affects CI and Vercel).
   - SMTP mail driver is accepted when `APP_ENV=production`; decide whether to
     reject it.
   - Deferred minors are listed in
     `.superpowers/sdd/2026-12-01-02-email-password-auth/progress.md` (not
     committed; keep as reference only).
+
+## Design reference (not adopted)
+
+The owner's mockups are in `resource/` at the root of the main checkout
+(git-ignored, so absent from new worktrees; never commit it). Reviewed
+2026-12-01. **Nothing in them is a decision:** the Decisions table and the spec
+still apply, including the visual design freeze.
+
+Contents: `design.md` (tokens, components, pages, tiers), `README.md`,
+`index.html`, `gallery.html`, `post.html`, `login.html`, `membership.html`,
+`assets/`, and `build/build.py`, which generates the five pages (edit it, not
+the HTML). The look is a dark photo blog and gallery: gold accent, top bar plus
+sidebar shell.
+
+Conflicts that need an owner decision before any of it is built:
+
+| Topic | Mockups assume | Current decision / code |
+|---|---|---|
+| Visual design | A complete dark theme | Frozen: plain, minimal pages |
+| Subject | Photo journal and gallery | Subscription fatigue, rebuilding paid apps |
+| Tiers | Visitor, Reader (free), Member, Patron; monthly and yearly; USD | Free + one monthly Paid plan (spec non-goals: more tiers, annual) |
+| Wording | "Member" and "Members only" mean paying | Member = any signed-in person; `members` = free sign-in, `paid` = paying |
+| Sign-in | Email + password and an emailed sign-in link; no GitHub button | GitHub OAuth + email + password; no sign-in link (Google is in the Plan 3 branches) |
+| Sign-up | Name field; newsletter box pre-ticked | Email + password; newsletter opt-in on the account page with recorded consent |
+| Newsletter | Anonymous email form on posts; free accounts get new stories | Members only, verified email, opt-in |
+| New features | Gallery, categories, collections, private galleries, full-resolution downloads, saved items, search, share, about, contact, RSS, early access | Not in the spec |
+| Post data | Category, hero image, caption, camera, location, author, reading time, related posts | `title`, `slug`, `date`, `access`, optional `excerpt` |
+| Gating | CSS blur and hiding, "Preview as" switch in `localStorage` | Server-side only: gated viewers receive the excerpt, never the body |
+
+Pages in the spec or app with no mockup: account (billing portal, newsletter toggle,
+linked accounts), account deletion, email verification, password reset,
+Checkout "processing", unsubscribe, privacy policy, errors, journal index, and
+the signed-in header.
+
+What the mockup code depends on that the app does not allow or have:
+
+- Tailwind Play CDN with a v3 `tailwind.config` (and `npx` in the README). The
+  app uses the v4 standalone CLI, no Node; tokens would move to CSS `@theme`.
+- Google Fonts (Inter, Montserrat, Unbounded). The CSP blocks them: self-host
+  with `go:embed` or change the CSP.
+- Inline `style` attributes: blocked by `style-src 'self'`.
+- No image files (CSS gradients stand in). Gallery and downloads would need
+  somewhere to keep originals and blurred previews; that is undecided.
+- Forms have no `action`; `assets/app.js` only fakes behaviour in the browser
+  (preview mode, filters, billing toggle, auth tabs).
+- `design.md` and `README.md` suggest Ghost or Next.js + Supabase. That
+  contradicts the stack and the hand-written auth goal.
 
 ## Domain glossary
 
