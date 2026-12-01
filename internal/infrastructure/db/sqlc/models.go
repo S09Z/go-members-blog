@@ -29,6 +29,13 @@ type Member struct {
 	CreatedAt        time.Time
 }
 
+type OauthAccount struct {
+	MemberID       pgtype.UUID
+	Provider       string
+	ProviderUserID string
+	CreatedAt      time.Time
+}
+
 type RateLimit struct {
 	Key         string
 	WindowStart time.Time
