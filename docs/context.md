@@ -51,8 +51,8 @@ English).
       standard-library vulnerabilities fixed in go1.26.9–1.26.11 (project pins go1.26.0;
       toolchain bump is an owner decision). **Not yet merged to main or deployed**; the
       owner to-do list below is still open.
-- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–5 built (GitHub routes not
-      mounted until Task 6)
+- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–6 built (GitHub sign-in creates
+      a session; its routes are not mounted when `APP_ENV=preview`)
 - [ ] Plans 4–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the

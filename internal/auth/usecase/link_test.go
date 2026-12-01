@@ -65,7 +65,7 @@ func newLinkEnv() *linkEnv {
 		tx:       &fakeTx{},
 		clock:    &fakeClock{t: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)},
 	}
-	e.svc = NewGitHubService(nil, e.members, e.accounts, e.tx, e.clock)
+	e.svc = NewGitHubService(nil, e.members, e.accounts, e.tx, e.clock, nil)
 	return e
 }
 

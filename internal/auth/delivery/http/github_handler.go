@@ -2,11 +2,11 @@ package authhttp
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
 )
 
@@ -22,7 +22,7 @@ type GitHubStarter interface {
 
 // GitHubFinisher is what the callback needs from the auth use cases.
 type GitHubFinisher interface {
-	FinishGitHub(ctx context.Context, state, cookieState, code, verifier string) (string, error)
+	FinishGitHub(ctx context.Context, state, cookieState, code, verifier string) (rawSessionToken string, err error)
 }
 
 // GitHubDeps are the GitHubHandler's dependencies.
@@ -67,14 +67,13 @@ func (h *GitHubHandler) callback(w http.ResponseWriter, r *http.Request) {
 		cookieState, verifier, _ = strings.Cut(c.Value, ".")
 	}
 	q := r.URL.Query()
-	if _, err := h.Service.FinishGitHub(r.Context(), q.Get("state"), cookieState, q.Get("code"), verifier); err != nil {
+	token, err := h.Service.FinishGitHub(r.Context(), q.Get("state"), cookieState, q.Get("code"), verifier)
+	if err != nil {
 		h.Errors.Render(w, r, err)
 		return
 	}
-	// Placeholder: no session yet, and the routes are not mounted until the
-	// task that creates one. The access token is deliberately discarded.
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = io.WriteString(w, "github token ok")
+	http.SetCookie(w, sessionCookie(token, int(usecase.SessionTTL/time.Second)))
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 // oauthCookie builds the state cookie; maxAge -1 clears it. Set and clear use

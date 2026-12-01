@@ -1,6 +1,9 @@
 package authhttp
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -8,11 +11,15 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
 	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
 	"github.com/s09z/go-members-blog/internal/infrastructure/github"
+	member "github.com/s09z/go-members-blog/internal/member/domain"
 	githubfake "github.com/s09z/go-members-blog/test/fakes/github"
 )
 
@@ -23,30 +30,72 @@ const (
 	testToken    = "gho_test_access_token"
 )
 
+var (
+	testMemberID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	errBoom      = errors.New("boom")
+)
+
+// The callback tests sign in an already linked account, so the repositories
+// need only the two reads of that path; any other call panics.
+type linkedAccounts struct {
+	usecase.OAuthAccountRepository
+	err error
+}
+
+func (a *linkedAccounts) MemberID(context.Context, string, string) (uuid.UUID, error) {
+	return testMemberID, a.err
+}
+
+type linkedMembers struct{ usecase.MemberRepository }
+
+func (linkedMembers) ByID(_ context.Context, id uuid.UUID) (member.Member, error) {
+	return member.Member{ID: id.String()}, nil
+}
+
+type directTx struct{}
+
+func (directTx) WithinTx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+
+// fakeSessionCreator issues a numbered token per session and logs the members.
+type fakeSessionCreator struct {
+	members []string
+	err     error
+}
+
+func (f *fakeSessionCreator) CreateSessionFor(_ context.Context, memberID string) (string, error) {
+	f.members = append(f.members, memberID)
+	if f.err != nil {
+		return "", f.err
+	}
+	return fmt.Sprintf("session-token-%d", len(f.members)), nil
+}
+
 type githubEnv struct {
-	fake *githubfake.Server
-	mux  http.Handler
+	fake     *githubfake.Server
+	accounts *linkedAccounts
+	sessions *fakeSessionCreator
+	mux      http.Handler
 }
 
 func newGitHubEnv(t *testing.T) githubEnv {
 	t.Helper()
-	fake := &githubfake.Server{Code: testCode, Verifier: testVerifier, Token: testToken}
+	fake := &githubfake.Server{Code: testCode, Verifier: testVerifier, Token: testToken, UserID: 12345}
 	srv := httptest.NewServer(fake.Handler())
 	t.Cleanup(srv.Close)
 
 	client := github.NewClient("client-id", "client-secret", "https://blog.example")
-	client.BaseURL = srv.URL
+	client.BaseURL, client.APIBaseURL = srv.URL, srv.URL
+	accounts, sessions := &linkedAccounts{}, &fakeSessionCreator{}
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewGitHubHandler(GitHubDeps{
 		Provider: client,
-		// The callback does not link accounts yet, so it needs no storage.
-		Service: usecase.NewGitHubService(client, nil, nil, nil, nil),
+		Service:  usecase.NewGitHubService(client, linkedMembers{}, accounts, directTx{}, nil, sessions),
 		Errors: httperr.New(l,
 			httperr.Mapping{Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest}),
 	})
 	mux := http.NewServeMux()
 	h.Register(mux)
-	return githubEnv{fake: fake, mux: mux}
+	return githubEnv{fake: fake, accounts: accounts, sessions: sessions, mux: mux}
 }
 
 func (e githubEnv) callback(query url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
@@ -81,9 +130,30 @@ func assertHardened(t *testing.T, c *http.Cookie, maxAge int) {
 	}
 }
 
+// cookieNamed returns the response's one cookie of that name.
+func cookieNamed(t *testing.T, rec *httptest.ResponseRecorder, name string) *http.Cookie {
+	t.Helper()
+	var found []*http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == name {
+			found = append(found, c)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("got %d %q cookies, want 1", len(found), name)
+	}
+	return found[0]
+}
+
+// assertCleared checks that the state cookie is cleared and, because it must be
+// the only cookie, that the response signs nobody in.
 func assertCleared(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
-	c := onlyCookie(t, rec)
+	assertStateCleared(t, onlyCookie(t, rec))
+}
+
+func assertStateCleared(t *testing.T, c *http.Cookie) {
+	t.Helper()
 	assertHardened(t, c, -1)
 	if c.Value != "" {
 		t.Fatalf("cleared cookie still has a value")
@@ -124,18 +194,90 @@ func TestCallback_RejectsStateMismatch(t *testing.T) {
 	}
 }
 
-func TestCallback_ExchangesCodeWithoutSigningIn(t *testing.T) {
+func TestCallback_SetsSessionCookie(t *testing.T) {
 	e := newGitHubEnv(t)
-	rec := e.callback(url.Values{"state": {testState}, "code": {testCode}},
-		stateCookie(testState+"."+testVerifier))
-	if rec.Code != http.StatusOK || rec.Body.String() != "github token ok" {
-		t.Fatalf("got %d %q, want 200 \"github token ok\"", rec.Code, rec.Body.String())
+	query := url.Values{"state": {testState}, "code": {testCode}}
+	// A session cookie the browser already holds must not survive sign-in.
+	rec := e.callback(query, stateCookie(testState+"."+testVerifier),
+		&http.Cookie{Name: "session", Value: "planted-token"})
+
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("got %d to %q, want 303 to /", rec.Code, rec.Header().Get("Location"))
+	}
+	if n := len(rec.Result().Cookies()); n != 2 {
+		t.Fatalf("got %d cookies, want the session and the cleared state cookie", n)
+	}
+	assertStateCleared(t, cookieNamed(t, rec, "oauth_github"))
+
+	c := cookieNamed(t, rec, "session")
+	maxAge := int(usecase.SessionTTL / time.Second)
+	if c.Value != "session-token-1" || c.Path != "/" || c.MaxAge != maxAge || c.Domain != "" ||
+		!c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("session cookie = %+v, want the new token, HttpOnly Secure Lax Path=/ MaxAge=%d", c, maxAge)
+	}
+	if len(e.sessions.members) != 1 || e.sessions.members[0] != testMemberID.String() {
+		t.Fatalf("sessions created for %v, want one for the linked member", e.sessions.members)
 	}
 	if n := e.fake.TokenRequests(); n != 1 {
 		t.Fatalf("token endpoint got %d requests, want 1", n)
 	}
-	// The only cookie is the cleared state cookie: no session yet (Task 6).
-	assertCleared(t, rec)
+	assertNoAccessToken(t, rec)
+}
+
+// assertNoAccessToken checks that no header and no body byte holds the token.
+func assertNoAccessToken(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	var all strings.Builder
+	if err := rec.Result().Header.Write(&all); err != nil {
+		t.Fatalf("write headers: %v", err)
+	}
+	all.WriteString(rec.Body.String())
+	if strings.Contains(all.String(), testToken) {
+		t.Fatalf("response leaks the access token")
+	}
+}
+
+func TestCallback_FailureSetsNoSession(t *testing.T) {
+	tests := []struct {
+		name         string
+		cookie       string
+		setup        func(githubEnv)
+		wantStatus   int
+		wantSessions int // attempts; the failing one stores nothing
+	}{
+		{"rejected state", "other-state." + testVerifier, func(githubEnv) {}, http.StatusBadRequest, 0},
+		{
+			"exchange fails", testState + ".wrong-verifier",
+			func(githubEnv) {}, http.StatusInternalServerError, 0,
+		},
+		{
+			"profile fails", testState + "." + testVerifier,
+			func(e githubEnv) { e.fake.UserID = 0 }, http.StatusInternalServerError, 0,
+		},
+		{
+			"link fails", testState + "." + testVerifier,
+			func(e githubEnv) { e.accounts.err = errBoom }, http.StatusInternalServerError, 0,
+		},
+		{
+			"session fails", testState + "." + testVerifier,
+			func(e githubEnv) { e.sessions.err = errBoom }, http.StatusInternalServerError, 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newGitHubEnv(t)
+			tt.setup(e)
+			rec := e.callback(url.Values{"state": {testState}, "code": {testCode}}, stateCookie(tt.cookie))
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
+			}
+			assertCleared(t, rec) // the only cookie, so no session cookie
+			if n := len(e.sessions.members); n != tt.wantSessions {
+				t.Fatalf("session attempts = %d, want %d", n, tt.wantSessions)
+			}
+			assertNoAccessToken(t, rec)
+		})
+	}
 }
 
 func TestCallback_StateIsSingleUse(t *testing.T) {
@@ -144,10 +286,10 @@ func TestCallback_StateIsSingleUse(t *testing.T) {
 	cookie := stateCookie(testState + "." + testVerifier)
 
 	first := e.callback(query, cookie)
-	if first.Code != http.StatusOK {
-		t.Fatalf("first status = %d, want 200", first.Code)
+	if first.Code != http.StatusSeeOther {
+		t.Fatalf("first status = %d, want 303", first.Code)
 	}
-	assertCleared(t, first)
+	assertStateCleared(t, cookieNamed(t, first, "oauth_github"))
 
 	// A browser drops the cleared cookie, so its replay never reaches GitHub.
 	replay := e.callback(query)
@@ -162,9 +304,7 @@ func TestCallback_StateIsSingleUse(t *testing.T) {
 	if forced.Code < http.StatusBadRequest {
 		t.Fatalf("replay with the same cookie: status = %d, want an error", forced.Code)
 	}
-	if strings.Contains(forced.Body.String(), testToken) {
-		t.Fatalf("response leaks the access token")
-	}
+	assertNoAccessToken(t, forced)
 	assertCleared(t, forced)
 }
 

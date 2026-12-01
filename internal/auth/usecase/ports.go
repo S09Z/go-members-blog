@@ -72,6 +72,12 @@ type OAuthAccountRepository interface {
 	Create(ctx context.Context, memberID uuid.UUID, provider, providerUserID string) error
 }
 
+// SessionCreator starts a session for a member who has already proved who they
+// are, and returns the raw session token for the cookie.
+type SessionCreator interface {
+	CreateSessionFor(ctx context.Context, memberID string) (rawToken string, err error)
+}
+
 // SessionRepository stores sessions by token hash.
 type SessionRepository interface {
 	Create(ctx context.Context, tokenHash []byte, memberID uuid.UUID, createdAt, expiresAt time.Time) error
