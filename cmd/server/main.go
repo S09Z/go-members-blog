@@ -28,6 +28,7 @@ import (
 	"github.com/s09z/go-members-blog/internal/infrastructure/config"
 	"github.com/s09z/go-members-blog/internal/infrastructure/db"
 	"github.com/s09z/go-members-blog/internal/infrastructure/github"
+	"github.com/s09z/go-members-blog/internal/infrastructure/google"
 	"github.com/s09z/go-members-blog/internal/infrastructure/hasher"
 	"github.com/s09z/go-members-blog/internal/infrastructure/hibp"
 	"github.com/s09z/go-members-blog/internal/infrastructure/mail"
@@ -101,6 +102,13 @@ func run(ctx context.Context, stdout io.Writer) error {
 	}
 }
 
+// oauthClient is what a sign-in provider's adapter offers: the handler starts
+// an attempt with it, and the use case finishes one.
+type oauthClient interface {
+	authhttp.ProviderStarter
+	authusecase.OAuthProvider
+}
+
 // newHandler wires every feature into one http.Handler. Later plans add their
 // repositories, use cases and modules here.
 func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handler, error) {
@@ -150,14 +158,22 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	}
 
 	modules := []delivery.Module{posthttp.New(postService, errs), authHandler, accountHandler}
-	// GitHub sign-in is off on Preview: preview URLs change per PR and an OAuth
-	// App allows one callback URL. Unmounted routes answer 404.
+	// Provider sign-in is off on Preview: preview URLs change per PR and a
+	// callback URL must be registered exactly. Unmounted routes answer 404.
 	if cfg.Env != "preview" {
-		client := github.NewClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.BaseURL)
-		service := authusecase.NewOAuthService(client, members, authpg.NewOAuthAccountRepo(tx), tx, clk, authService)
-		modules = append(modules, authhttp.NewProviderHandler(authusecase.ProviderGitHub, authhttp.ProviderDeps{
-			Provider: client, Service: service, Errors: errs,
-		}))
+		accounts := authpg.NewOAuthAccountRepo(tx)
+		signIn := func(name string, client oauthClient) delivery.Module {
+			service := authusecase.NewOAuthService(client, members, accounts, tx, clk, authService)
+			return authhttp.NewProviderHandler(name, authhttp.ProviderDeps{
+				Provider: client, Service: service, Errors: errs,
+			})
+		}
+		modules = append(modules,
+			signIn(authusecase.ProviderGitHub,
+				github.NewClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.BaseURL)),
+			signIn(authusecase.ProviderGoogle,
+				google.NewClient(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.BaseURL, clk)),
+		)
 	}
 
 	return delivery.NewRouter(delivery.RouterDeps{
@@ -179,17 +195,17 @@ func errorMappings() []httperr.Mapping {
 		{Err: authdomain.ErrTokenExpired, Status: http.StatusBadRequest},
 		{
 			Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest,
-			Message: "That GitHub sign-in attempt could not be completed. Please start again.",
+			Message: "That sign-in attempt could not be completed. Please start again.",
 		},
 		{
 			Err: authdomain.ErrOAuthNoVerifiedEmail, Status: http.StatusForbidden,
-			Message: "Your GitHub account has no verified primary email. Verify it on GitHub, then try again.",
+			Message: "Your account with that provider has no verified email. Verify it there, then try again.",
 		},
 		{
 			Err: authdomain.ErrOAuthEmailUnverified, Status: http.StatusForbidden,
 			Message: "An account with this email exists, but its email is not verified. " +
 				"Sign in with its password (reset the password if you did not set it), " +
-				"send a new verification email from your account page and confirm it, then try GitHub again.",
+				"send a new verification email from your account page and confirm it, then try again.",
 		},
 	}
 }

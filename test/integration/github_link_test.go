@@ -67,3 +67,36 @@ func TestGitHubLink_CreateStoresVerifiedPasswordlessMember(t *testing.T) {
 		t.Fatalf("members = %d, accounts = %d, %v; want 1 and 1", members, accounts, err)
 	}
 }
+
+func TestOAuthLink_ProvidersShareMembersByEmailNotByUserID(t *testing.T) {
+	ctx := context.Background()
+	pool := db.NewTestDB(t)
+	tx := db.NewTxManager(pool)
+	svc := authusecase.NewOAuthService(nil, memberpg.NewMemberRepo(tx), authpg.NewOAuthAccountRepo(tx),
+		tx, fixedClock{time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}, nil)
+	link := func(provider, userID, email string) string {
+		t.Helper()
+		m, err := svc.LinkOAuth(ctx, authusecase.ProviderProfile{
+			Provider: provider, ProviderUserID: userID, Email: email, EmailVerified: true,
+		})
+		if err != nil {
+			t.Fatalf("LinkOAuth %s/%s: %v", provider, userID, err)
+		}
+		return m.ID
+	}
+
+	reader := link(authusecase.ProviderGitHub, "12345", "reader@example.com")
+	// The same user id at the other provider is another account.
+	other := link(authusecase.ProviderGoogle, "12345", "other@example.com")
+	// The same verified email at the other provider is the same member.
+	again := link(authusecase.ProviderGoogle, "g-2", "reader@example.com")
+	if other == reader || again != reader {
+		t.Fatalf("members: github %q, google same id %q, google same email %q", reader, other, again)
+	}
+	var members, accounts int
+	err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM members), (SELECT count(*) FROM oauth_accounts)`).
+		Scan(&members, &accounts)
+	if err != nil || members != 2 || accounts != 3 {
+		t.Fatalf("members = %d, accounts = %d, %v; want 2 and 3", members, accounts, err)
+	}
+}

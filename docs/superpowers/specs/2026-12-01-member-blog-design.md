@@ -41,8 +41,7 @@ they wrote each step, and the blog actually works end to end locally.
 - Multiple paid tiers, annual plans, coupons, trials, taxes.
 - An admin web UI for writing posts (posts are Markdown files, see below).
 - Scaling beyond a personal blog (multi-region, queues, high-volume email).
-- Other OAuth providers (Google, etc.) — GitHub only, but the code should make
-  adding a second provider obvious.
+- Other OAuth providers — GitHub and Google only.
 
 ## Anti-goals (a failure even if it "works")
 
@@ -185,7 +184,8 @@ and PKCE; the provider adapters differ only in URLs, scopes and profile fields.
 **Google:** scope `openid email`; authorize at
 `accounts.google.com/o/oauth2/v2/auth`, token at `oauth2.googleapis.com/token`,
 profile from the ID token's `sub`, `email` and `email_verified` claims. Only
-`email_verified = true` may link or create an account.
+`email_verified = true` may link or create an account. The Google flow also
+sends a `nonce` and checks it in the ID token.
 
 **GitHub:**
 1. `GET /auth/github` — generate random `state` (and PKCE verifier), store in a
@@ -280,9 +280,10 @@ profile from the ID token's `sub`, `email` and `email_verified` claims. Only
   inside a Vercel function).
 - **Expired sessions/tokens cleanup:** a Vercel Cron Job calls a protected
   endpoint once a day.
-- **Preview deployments and GitHub sign-in:** preview URLs change per PR
-  and a GitHub OAuth App allows one callback URL, so GitHub sign-in is
-  disabled on Previews (email/password still works there). *(Builder's call.)*
+- **Preview deployments and OAuth sign-in:** preview URLs change per PR
+  and a callback URL must be registered exactly (a GitHub OAuth App allows
+  only one), so GitHub and Google sign-in are disabled on Previews
+  (email/password still works there). *(Builder's call.)*
 - **Stripe webhooks:** one endpoint per environment registered in the
   Stripe dashboard, each with its own signing secret.
 
@@ -474,6 +475,8 @@ CI), so the architecture can't drift silently.
 
 - Create a GitHub OAuth App (callback
   `https://blog.localhost/auth/github/callback`).
+- Create a Google OAuth client (callback
+  `https://blog.localhost/auth/google/callback`).
 - Stripe account in test mode: one Product with one monthly Price; Stripe CLI
   for `stripe listen --forward-to https://blog.localhost/webhooks/stripe`
   (with `--skip-verify` for Caddy's local certificate).

@@ -125,9 +125,17 @@ func onlyCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 
 func assertHardened(t *testing.T, c *http.Cookie, maxAge int) {
 	t.Helper()
-	if c.Name != "oauth_github" || c.Path != "/auth/github" || c.MaxAge != maxAge ||
+	assertStateCookie(t, c, "github", maxAge)
+}
+
+// assertStateCookie checks the name, scope and attributes of a provider's state
+// cookie.
+func assertStateCookie(t *testing.T, c *http.Cookie, provider string, maxAge int) {
+	t.Helper()
+	name, path := "oauth_"+provider, "/auth/"+provider
+	if c.Name != name || c.Path != path || c.MaxAge != maxAge ||
 		!c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Domain != "" {
-		t.Fatalf("cookie = %+v, want oauth_github HttpOnly Secure Lax Path=/auth/github MaxAge=%d", c, maxAge)
+		t.Fatalf("cookie = %+v, want %s HttpOnly Secure Lax Path=%s MaxAge=%d", c, name, path, maxAge)
 	}
 }
 

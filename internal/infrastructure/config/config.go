@@ -24,6 +24,9 @@ type Config struct {
 
 	GitHubClientID     string `env:"GITHUB_CLIENT_ID"`     // required unless APP_ENV=preview
 	GitHubClientSecret string `env:"GITHUB_CLIENT_SECRET"` // required unless APP_ENV=preview; secret, never log
+
+	GoogleClientID     string `env:"GOOGLE_CLIENT_ID"`     // required unless APP_ENV=preview
+	GoogleClientSecret string `env:"GOOGLE_CLIENT_SECRET"` // required unless APP_ENV=preview; secret, never log
 }
 
 // Load reads the configuration from the process environment.
@@ -40,23 +43,28 @@ func Load() (Config, error) {
 	if err := c.validateMail(); err != nil {
 		return Config{}, fmt.Errorf("load config: %w", err)
 	}
-	if err := c.validateGitHub(); err != nil {
+	if err := c.validateOAuth(); err != nil {
 		return Config{}, fmt.Errorf("load config: %w", err)
 	}
 	return c, nil
 }
 
-// validateGitHub requires the OAuth app credentials everywhere except preview,
-// where GitHub sign-in is disabled. Errors name the variable, never its value.
-func (c Config) validateGitHub() error {
+// validateOAuth requires both providers' OAuth credentials everywhere except
+// preview, where provider sign-in is disabled. Errors name the variable, never
+// its value.
+func (c Config) validateOAuth() error {
 	if c.Env == "preview" {
 		return nil
 	}
-	if c.GitHubClientID == "" {
-		return errors.New("GITHUB_CLIENT_ID is required unless APP_ENV=preview")
-	}
-	if c.GitHubClientSecret == "" {
-		return errors.New("GITHUB_CLIENT_SECRET is required unless APP_ENV=preview")
+	for _, v := range []struct{ name, value string }{
+		{"GITHUB_CLIENT_ID", c.GitHubClientID},
+		{"GITHUB_CLIENT_SECRET", c.GitHubClientSecret},
+		{"GOOGLE_CLIENT_ID", c.GoogleClientID},
+		{"GOOGLE_CLIENT_SECRET", c.GoogleClientSecret},
+	} {
+		if v.value == "" {
+			return fmt.Errorf("%s is required unless APP_ENV=preview", v.name)
+		}
 	}
 	return nil
 }
