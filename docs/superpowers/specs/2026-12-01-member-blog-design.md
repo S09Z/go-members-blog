@@ -200,8 +200,10 @@ profile from the ID token's `sub`, `email` and `email_verified` claims. Only
 
 ### Email + password
 - Sign-up stores argon2id hash, sends a verification link (single-use,
-  hashed, expiring token). Unverified members can sign in but are not linked
-  to OAuth accounts and cannot buy a plan until verified.
+  hashed, expiring token). The link opens a confirm page; only its button
+  (`POST /verify`) uses the token, so mail scanners that fetch links do not
+  verify anyone. Unverified members can sign in but are not linked to OAuth
+  accounts and cannot buy a plan until verified.
 - Password reset: same token mechanism, invalidates other sessions.
 - Basic sign-in rate limiting per IP + email (in-memory is fine locally).
 

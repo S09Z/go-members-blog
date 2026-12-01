@@ -57,7 +57,8 @@ func New(d Deps) *Handler { return &Handler{Deps: d, floor: MinResponseTime} }
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /signup", h.signUpForm)
 	mux.Handle("POST /signup", h.limited(h.signUp, delivery.SignUpRule(h.TrustProxy)))
-	mux.HandleFunc("GET /verify", h.verify)
+	mux.HandleFunc("GET /verify", h.verifyForm)
+	mux.Handle("POST /verify", h.limited(h.verify, delivery.VerifyConfirmRule(h.TrustProxy)))
 	mux.HandleFunc("GET /signin", h.signInForm)
 	mux.Handle("POST /signin", h.limited(h.signIn,
 		delivery.SignInIPRule(h.TrustProxy), delivery.SignInEmailRule(h.TrustProxy)))
@@ -103,8 +104,14 @@ func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 		"", "", delivery.ViewerFrom(r.Context())))
 }
 
+// verifyForm only shows the confirm button: a GET must not use the token.
+func (h *Handler) verifyForm(w http.ResponseWriter, r *http.Request) {
+	f := authviews.FormData{Token: r.URL.Query().Get("token")}
+	h.render(w, r, http.StatusOK, authviews.VerifyConfirm(f, delivery.ViewerFrom(r.Context())))
+}
+
 func (h *Handler) verify(w http.ResponseWriter, r *http.Request) {
-	if err := h.Service.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
+	if err := h.Service.VerifyEmail(r.Context(), r.PostFormValue("token")); err != nil {
 		h.Errors.Render(w, r, err)
 		return
 	}
