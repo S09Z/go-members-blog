@@ -74,6 +74,11 @@ auth and billing plans (2–4).
   `TRUST_PROXY_HEADERS=true`, `MAIL_DRIVER`, `MAIL_FROM`, `RESEND_API_KEY`
   (production uses `MAIL_DRIVER=resend`). Locally, `APP_ENV=development` needs
   `MAIL_DRIVER=smtp` and `SMTP_ADDR` (Mailpit).
+- GitHub OAuth credentials: `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are
+  required at startup unless `APP_ENV=preview`. **Set them in Vercel (production)
+  before Plan 3 reaches `main`**, or the deployed app will not start, even though
+  the GitHub routes are not mounted yet. Locally, add them to `.env` (git-ignored);
+  `docker compose` passes them to the app.
 - Branch protection on `main`: require `generate`, `test`, `lint`, `vuln`,
   `secrets`.
 - First run on a Docker host: `docker compose up` (Caddy, app, Postgres) was
