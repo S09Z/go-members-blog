@@ -61,6 +61,12 @@ func (Argon2id) Verify(password, encoded string) (bool, error) {
 	if err != nil || len(want) == 0 {
 		return false, errors.New("parse hash: bad key")
 	}
+	if t < 1 || t > 10 || p < 1 || p > 16 || m < 8*uint32(p) || m > 262144 {
+		return false, errors.New("parse hash: params out of bounds")
+	}
+	if len(salt) < 8 || len(want) < 16 || len(want) > 64 {
+		return false, errors.New("parse hash: salt or key length out of bounds")
+	}
 	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want))) //nolint:gosec // len is bounded by the decoded hash
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
