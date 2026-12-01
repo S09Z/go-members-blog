@@ -1,4 +1,4 @@
-// Package postgres stores sessions and email tokens in PostgreSQL through sqlc.
+// Package postgres stores sessions, refresh and email tokens in PostgreSQL through sqlc.
 // Only SHA-256 hashes ever reach this package; raw tokens never do.
 package postgres
 
@@ -26,10 +26,13 @@ type SessionRepo struct {
 func NewSessionRepo(tx *db.TxManager) *SessionRepo { return &SessionRepo{tx: tx} }
 
 // Create stores a session under the hash of its cookie value.
-func (r *SessionRepo) Create(ctx context.Context, tokenHash []byte, memberID uuid.UUID, createdAt, expiresAt time.Time) error {
+func (r *SessionRepo) Create(ctx context.Context, tokenHash []byte, memberID, familyID uuid.UUID,
+	createdAt, expiresAt time.Time,
+) error {
 	err := r.tx.Q(ctx).CreateSession(ctx, sqlc.CreateSessionParams{
 		TokenHash: tokenHash,
 		MemberID:  pgtype.UUID{Bytes: memberID, Valid: true},
+		FamilyID:  pgtype.UUID{Bytes: familyID, Valid: true},
 		ExpiresAt: expiresAt,
 		CreatedAt: createdAt,
 	})
@@ -49,27 +52,34 @@ func (r *SessionRepo) ByHash(ctx context.Context, hash []byte, now time.Time) (d
 	if err != nil {
 		return domain.Session{}, fmt.Errorf("select session: %w", err)
 	}
-	return domain.Session{
+	s := domain.Session{
 		TokenHash: row.TokenHash,
 		MemberID:  uuid.UUID(row.MemberID.Bytes).String(),
 		ExpiresAt: row.ExpiresAt,
 		CreatedAt: row.CreatedAt,
-	}, nil
-}
-
-// Extend moves a session's expiry.
-func (r *SessionRepo) Extend(ctx context.Context, hash []byte, expiresAt time.Time) error {
-	err := r.tx.Q(ctx).TouchSession(ctx, sqlc.TouchSessionParams{ExpiresAt: expiresAt, TokenHash: hash})
-	if err != nil {
-		return fmt.Errorf("extend session: %w", err)
 	}
-	return nil
+	if row.FamilyID.Valid {
+		s.FamilyID = uuid.UUID(row.FamilyID.Bytes).String()
+	}
+	return s, nil
 }
 
 // Delete removes one session.
 func (r *SessionRepo) Delete(ctx context.Context, hash []byte) error {
 	if err := r.tx.Q(ctx).DeleteSession(ctx, hash); err != nil {
 		return fmt.Errorf("delete session: %w", err)
+	}
+	return nil
+}
+
+// DeleteFamily removes every session of one of a member's families.
+func (r *SessionRepo) DeleteFamily(ctx context.Context, memberID, familyID uuid.UUID) error {
+	err := r.tx.Q(ctx).DeleteSessionFamily(ctx, sqlc.DeleteSessionFamilyParams{
+		MemberID: pgtype.UUID{Bytes: memberID, Valid: true},
+		FamilyID: pgtype.UUID{Bytes: familyID, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("delete session family: %w", err)
 	}
 	return nil
 }

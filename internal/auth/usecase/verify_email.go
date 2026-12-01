@@ -24,8 +24,9 @@ func (s *Service) VerifyEmail(ctx context.Context, rawToken string) error {
 	return err
 }
 
-// consumeToken looks the token up, then in one transaction marks it used and
-// runs after. Used and invalid tokens are the same outward failure.
+// consumeToken looks the token up, then in one transaction, holding the
+// member's lock, marks it used and runs after. Used and invalid tokens are the
+// same outward failure.
 func (s *Service) consumeToken(ctx context.Context, rawToken string, p authdomain.Purpose,
 	after func(ctx context.Context, memberID uuid.UUID) error,
 ) (uuid.UUID, error) {
@@ -38,7 +39,7 @@ func (s *Service) consumeToken(ctx context.Context, rawToken string, p authdomai
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("parse member id: %w", err)
 	}
-	err = s.tx.WithinTx(ctx, func(ctx context.Context) error {
+	err = s.withMemberLock(ctx, id, func(ctx context.Context) error {
 		if err := s.tokens.MarkUsed(ctx, hash, s.clock.Now()); err != nil {
 			return err
 		}

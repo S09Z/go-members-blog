@@ -13,14 +13,15 @@ import (
 	"time"
 
 	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
+	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
 )
 
 type fakeService struct {
 	signUpErr, signInErr, resetErr, confirmErr, verifyErr error
-	signInToken                                           string
+	signInTokens                                          usecase.Tokens
 	calls                                                 []string
-	signedOut                                             string
+	signedOut                                             usecase.Tokens
 	confirmedPassword                                     string
 }
 
@@ -29,14 +30,14 @@ func (f *fakeService) SignUp(_ context.Context, email, _ string) error {
 	return f.signUpErr
 }
 
-func (f *fakeService) SignIn(_ context.Context, email, _ string) (string, error) {
+func (f *fakeService) SignIn(_ context.Context, email, _ string) (usecase.Tokens, error) {
 	f.calls = append(f.calls, "signin:"+email)
-	return f.signInToken, f.signInErr
+	return f.signInTokens, f.signInErr
 }
 
-func (f *fakeService) SignOut(_ context.Context, raw string) error {
+func (f *fakeService) SignOut(_ context.Context, session, refresh string) error {
 	f.calls = append(f.calls, "signout")
-	f.signedOut = raw
+	f.signedOut = usecase.Tokens{Session: session, Refresh: refresh}
 	return nil
 }
 
@@ -73,7 +74,7 @@ type env struct {
 
 func newEnv(t *testing.T, allow bool) env {
 	t.Helper()
-	svc := &fakeService{signInToken: "raw-session-token"}
+	svc := &fakeService{signInTokens: usecase.Tokens{Session: "raw-session-token", Refresh: "raw-refresh-token"}}
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	errs := httperr.New(l,
 		httperr.Mapping{Err: authdomain.ErrTokenInvalid, Status: http.StatusBadRequest},
@@ -113,18 +114,21 @@ func TestSignIn_SetsHardenedCookie(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 		t.Fatalf("got %d -> %q, want 303 -> /", rec.Code, rec.Header().Get("Location"))
 	}
-	var c *http.Cookie
-	for _, got := range rec.Result().Cookies() {
-		if got.Name == "session" {
-			c = got
+	if n := len(rec.Result().Cookies()); n != 2 {
+		t.Fatalf("got %d cookies, want session and refresh", n)
+	}
+	for _, want := range []struct {
+		name, value string
+		maxAge      int
+	}{
+		{"session", "raw-session-token", 15 * 60},
+		{"refresh", "raw-refresh-token", 30 * 24 * 60 * 60},
+	} {
+		c := cookieNamed(t, rec, want.name)
+		if c.Value != want.value || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode ||
+			c.Path != "/" || c.Domain != "" || c.MaxAge != want.maxAge {
+			t.Fatalf("cookie = %+v, want %+v", c, want)
 		}
-	}
-	if c == nil {
-		t.Fatal("no session cookie")
-	}
-	if c.Value != "raw-session-token" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode ||
-		c.Path != "/" || c.MaxAge != 30*24*60*60 {
-		t.Fatalf("cookie = %+v", c)
 	}
 }
 
@@ -205,17 +209,40 @@ func TestSignUp_EmptyFieldsNeverReachService(t *testing.T) {
 }
 
 func TestSignOut_DeletesSessionAndClearsCookie(t *testing.T) {
-	e := newEnv(t, true)
-	rec := e.post("/signout", nil, &http.Cookie{Name: "session", Value: "tok"})
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/signin" {
-		t.Fatalf("got %d -> %q", rec.Code, rec.Header().Get("Location"))
+	session := &http.Cookie{Name: "session", Value: "tok"}
+	refresh := &http.Cookie{Name: "refresh", Value: "ref"}
+	tests := []struct {
+		name    string
+		cookies []*http.Cookie
+		want    usecase.Tokens
+		calls   int
+	}{
+		{"both", []*http.Cookie{session, refresh}, usecase.Tokens{Session: "tok", Refresh: "ref"}, 1},
+		{"session expired out of the browser", []*http.Cookie{refresh}, usecase.Tokens{Refresh: "ref"}, 1},
+		{"session only", []*http.Cookie{session}, usecase.Tokens{Session: "tok"}, 1},
+		{"no cookies", nil, usecase.Tokens{}, 0},
 	}
-	if e.svc.signedOut != "tok" {
-		t.Fatalf("signed out %q", e.svc.signedOut)
-	}
-	c := rec.Result().Cookies()[0]
-	if c.Name != "session" || c.MaxAge >= 0 || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
-		t.Fatalf("clearing cookie = %+v", c)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, true)
+			rec := e.post("/signout", nil, tt.cookies...)
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/signin" {
+				t.Fatalf("got %d -> %q", rec.Code, rec.Header().Get("Location"))
+			}
+			if e.svc.signedOut != tt.want || len(e.svc.calls) != tt.calls {
+				t.Fatalf("signed out %+v, calls %v", e.svc.signedOut, e.svc.calls)
+			}
+			if n := len(rec.Result().Cookies()); n != 2 {
+				t.Fatalf("got %d cookies, want both cleared", n)
+			}
+			for _, name := range []string{"session", "refresh"} {
+				c := cookieNamed(t, rec, name)
+				if c.Value != "" || c.MaxAge >= 0 || !c.HttpOnly || !c.Secure ||
+					c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
+					t.Fatalf("clearing cookie = %+v", c)
+				}
+			}
+		})
 	}
 }
 

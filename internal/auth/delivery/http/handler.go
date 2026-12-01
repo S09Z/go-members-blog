@@ -19,14 +19,11 @@ import (
 	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
 )
 
-// CookieName is the session cookie's name.
-const CookieName = "session"
-
 // Service is what the handlers need from the auth use cases.
 type Service interface {
 	SignUp(ctx context.Context, email, password string) error
-	SignIn(ctx context.Context, email, password string) (string, error)
-	SignOut(ctx context.Context, rawSessionToken string) error
+	SignIn(ctx context.Context, email, password string) (usecase.Tokens, error)
+	SignOut(ctx context.Context, rawSessionToken, rawRefreshToken string) error
 	VerifyEmail(ctx context.Context, rawToken string) error
 	RequestReset(ctx context.Context, email string) error
 	ConfirmReset(ctx context.Context, rawToken, newPassword string) error
@@ -129,7 +126,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignIn(f, delivery.ViewerFrom(r.Context())))
 		return
 	}
-	token, err := h.Service.SignIn(r.Context(), c.email, c.password)
+	tokens, err := h.Service.SignIn(r.Context(), c.email, c.password)
 	if errors.Is(err, authdomain.ErrInvalidCredentials) {
 		// One message for an unknown email and a wrong password.
 		f := authviews.FormData{Email: c.email, FormError: msgBadCredentials}
@@ -140,18 +137,30 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		h.Errors.Render(w, r, err)
 		return
 	}
-	http.SetCookie(w, sessionCookie(token, int(usecase.SessionTTL/time.Second)))
+	middleware.SetAuthCookies(w, tokens)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+// signOut revokes what the request's cookies name. If the session middleware
+// renewed during this request, those are the older tokens; they lead to the
+// same family, so the new ones are revoked too, and the clearing cookies below
+// follow the middleware's, which makes them the ones the browser keeps.
 func (h *Handler) signOut(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
-		if err := h.Service.SignOut(r.Context(), c.Value); err != nil {
+	// A missing cookie is the same as an empty value.
+	var session, refresh string
+	if c, err := r.Cookie(middleware.SessionCookie); err == nil {
+		session = c.Value
+	}
+	if c, err := r.Cookie(middleware.RefreshCookie); err == nil {
+		refresh = c.Value
+	}
+	if session != "" || refresh != "" {
+		if err := h.Service.SignOut(r.Context(), session, refresh); err != nil {
 			h.Errors.Render(w, r, err)
 			return
 		}
 	}
-	http.SetCookie(w, sessionCookie("", -1))
+	middleware.ClearAuthCookies(w)
 	http.Redirect(w, r, "/signin", http.StatusSeeOther)
 }
 
@@ -204,15 +213,6 @@ func (h *Handler) resetConfirm(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, http.StatusOK, authviews.Message("Password updated",
 		"Your password was changed and every other session was signed out.", "/signin", "Sign in",
 		delivery.ViewerFrom(r.Context())))
-}
-
-// sessionCookie builds the session cookie; maxAge -1 clears it. Set and clear
-// use the same attributes (and match middleware.Session's clearing cookie).
-func sessionCookie(value string, maxAge int) *http.Cookie {
-	return &http.Cookie{
-		Name: CookieName, Value: value, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
-	}
 }
 
 // render writes the component to a buffer first so a template error becomes a

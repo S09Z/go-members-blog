@@ -51,9 +51,10 @@ English).
       standard-library vulnerabilities fixed in go1.26.9–1.26.11 (project pins go1.26.0;
       toolchain bump is an owner decision). **Not yet merged to main or deployed**; the
       owner to-do list below is still open.
-- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–7 built (GitHub and Google
+- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–8 built (GitHub and Google
       sign-in create a session; their routes are not mounted when
-      `APP_ENV=preview`)
+      `APP_ENV=preview`; sessions last 15 minutes and the session middleware
+      renews them with a rotating refresh token, migration 00004)
 - [ ] Plans 4–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the
@@ -87,9 +88,9 @@ auth and billing plans (2–4).
 - First run on a Docker host: `docker compose up` (Caddy, app, Postgres) was
   not verifiable in the authoring container.
 - Owner decisions from Plan 2 review:
-  - Cookie lifetime: the session row slides, but the cookie Max-Age is fixed at
-    sign-in. Decide: refresh the cookie in the session middleware, or change the
-    spec wording (spec says "sliding").
+  - Resolved by Plan 3 Task 8: cookie lifetime. Nothing slides. The session and
+    its cookie both last 15 minutes, and the session middleware sets new cookies
+    when it renews them with the refresh token.
   - Decided 2026-12-01: `GET /verify` only shows a confirm page; `POST /verify`
     uses the token. Still possible: someone who presses the button for an account
     they did not create activates it with its creator's password.

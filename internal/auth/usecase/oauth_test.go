@@ -55,14 +55,14 @@ func TestFinishSignIn_CreatesSessionForLinkedMember(t *testing.T) {
 	if got, want := strings.Join(provider.calls, ","), "Exchange,Profile("+testAccessToken+",verifier)"; got != want {
 		t.Fatalf("provider calls = %q, want %q", got, want)
 	}
-	if first == "" || first == testAccessToken {
-		t.Fatal("want a new session token, not empty and not the access token")
+	if first.Session == "" || first.Refresh == "" || first.Session == testAccessToken || first.Refresh == testAccessToken {
+		t.Fatal("want new tokens, not empty and not the access token")
 	}
 	m, err := e.members.ByEmail(ctx, "reader@example.com")
 	if err != nil {
 		t.Fatalf("linked member: %v", err)
 	}
-	sess, ok := e.sessions.rows[string(authdomain.HashToken(first))]
+	sess, ok := e.sessions.rows[string(authdomain.HashToken(first.Session))]
 	if !ok || len(e.sessions.rows) != 1 {
 		t.Fatalf("sessions = %d, want one stored under the hash of the returned token", len(e.sessions.rows))
 	}
@@ -74,8 +74,13 @@ func TestFinishSignIn_CreatesSessionForLinkedMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second FinishSignIn: %v", err)
 	}
-	if second == first || len(e.sessions.rows) != 2 {
+	if second.Session == first.Session || len(e.sessions.rows) != 2 {
 		t.Fatal("every sign-in must mint a new session token")
+	}
+	a := e.refresh.rows[string(authdomain.HashToken(first.Refresh))]
+	b := e.refresh.rows[string(authdomain.HashToken(second.Refresh))]
+	if a.FamilyID == "" || a.FamilyID == b.FamilyID || a.FamilyID != sess.FamilyID {
+		t.Fatalf("families %q and %q, want one new family per sign-in", a.FamilyID, b.FamilyID)
 	}
 }
 
@@ -115,8 +120,8 @@ func TestFinishSignIn_FailureCreatesNoSession(t *testing.T) {
 			tt.setup(e, provider)
 
 			token, err := svc.FinishSignIn(context.Background(), "state", tt.cookieState, "code", "verifier")
-			if !errors.Is(err, tt.wantErr) || token != "" {
-				t.Fatalf("got a token: %t, err = %v; want no token and %v", token != "", err, tt.wantErr)
+			if !errors.Is(err, tt.wantErr) || token != (Tokens{}) {
+				t.Fatalf("got tokens: %t, err = %v; want none and %v", token != (Tokens{}), err, tt.wantErr)
 			}
 			if strings.Contains(err.Error(), testAccessToken) {
 				t.Fatal("the error carries the access token")
@@ -124,8 +129,8 @@ func TestFinishSignIn_FailureCreatesNoSession(t *testing.T) {
 			if got := strings.Join(provider.calls, ","); got != tt.wantCalls {
 				t.Fatalf("provider calls = %q, want %q", got, tt.wantCalls)
 			}
-			if len(e.sessions.rows) != 0 {
-				t.Fatalf("sessions = %d, want 0", len(e.sessions.rows))
+			if len(e.sessions.rows) != 0 || len(e.refresh.rows) != 0 {
+				t.Fatalf("sessions = %d, refresh tokens = %d, want 0", len(e.sessions.rows), len(e.refresh.rows))
 			}
 		})
 	}

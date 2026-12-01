@@ -7,8 +7,22 @@ import "time"
 type Session struct {
 	TokenHash []byte
 	MemberID  string
+	// FamilyID names the sign-in the session belongs to. It is empty for a
+	// session issued before families existed.
+	FamilyID  string
 	ExpiresAt time.Time
 	CreatedAt time.Time
+}
+
+// RefreshToken renews a session once. Every token descended from one sign-in
+// shares its FamilyID, and is revoked together with it. Only the hash is stored.
+type RefreshToken struct {
+	TokenHash []byte
+	FamilyID  string
+	MemberID  string
+	ExpiresAt time.Time
+	CreatedAt time.Time
+	UsedAt    *time.Time // the first use
 }
 
 // Purpose says what an email token may be used for.

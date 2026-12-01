@@ -19,6 +19,7 @@ import (
 type Service struct {
 	members  MemberRepository
 	sessions SessionRepository
+	refresh  RefreshTokenRepository
 	tokens   TokenRepository
 	hasher   PasswordHasher
 	breach   BreachChecker
@@ -35,15 +36,16 @@ type Service struct {
 
 // NewService builds a Service. baseURL (from config, never a request host) is
 // used for links in emails. It fails only if the dummy hash cannot be made.
-func NewService(members MemberRepository, sessions SessionRepository, tokens TokenRepository,
-	hasher PasswordHasher, breach BreachChecker, mailer Mailer, clock Clock, tx TxRunner, baseURL string,
+func NewService(members MemberRepository, sessions SessionRepository, refresh RefreshTokenRepository,
+	tokens TokenRepository, hasher PasswordHasher, breach BreachChecker, mailer Mailer, clock Clock, tx TxRunner,
+	baseURL string,
 ) (*Service, error) {
 	dummy, err := hasher.Hash("dummy password, never matches a member")
 	if err != nil {
 		return nil, fmt.Errorf("hash dummy password: %w", err)
 	}
 	return &Service{
-		members: members, sessions: sessions, tokens: tokens, hasher: hasher,
+		members: members, sessions: sessions, refresh: refresh, tokens: tokens, hasher: hasher,
 		breach: breach, mailer: mailer, clock: clock, tx: tx,
 		baseURL: strings.TrimRight(baseURL, "/"), log: slog.Default(), dummyHash: dummy,
 	}, nil

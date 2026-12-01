@@ -131,7 +131,7 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	clk := clock.System{}
 	members := memberpg.NewMemberRepo(tx)
 	authService, err := authusecase.NewService(
-		members, authpg.NewSessionRepo(tx), authpg.NewTokenRepo(tx),
+		members, authpg.NewSessionRepo(tx), authpg.NewRefreshRepo(tx), authpg.NewTokenRepo(tx),
 		hasher.Argon2id{}, hibp.New(hibp.DefaultBaseURL), mailer, clk, tx, cfg.BaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("build auth service: %w", err)
@@ -181,7 +181,7 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 		Errors:  errs,
 		Modules: modules,
 		Health:  health,
-		Session: middleware.Session(authService, authhttp.CookieName),
+		Session: middleware.Session(authService),
 	}), nil
 }
 

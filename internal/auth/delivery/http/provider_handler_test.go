@@ -63,12 +63,15 @@ type fakeSessionCreator struct {
 	err     error
 }
 
-func (f *fakeSessionCreator) CreateSessionFor(_ context.Context, memberID string) (string, error) {
+func (f *fakeSessionCreator) CreateSessionFor(_ context.Context, memberID string) (usecase.Tokens, error) {
 	f.members = append(f.members, memberID)
 	if f.err != nil {
-		return "", f.err
+		return usecase.Tokens{}, f.err
 	}
-	return fmt.Sprintf("session-token-%d", len(f.members)), nil
+	n := len(f.members)
+	return usecase.Tokens{
+		Session: fmt.Sprintf("session-token-%d", n), Refresh: fmt.Sprintf("refresh-token-%d", n),
+	}, nil
 }
 
 type githubEnv struct {
@@ -213,8 +216,8 @@ func TestCallback_SetsSessionCookie(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 		t.Fatalf("got %d to %q, want 303 to /", rec.Code, rec.Header().Get("Location"))
 	}
-	if n := len(rec.Result().Cookies()); n != 2 {
-		t.Fatalf("got %d cookies, want the session and the cleared state cookie", n)
+	if n := len(rec.Result().Cookies()); n != 3 {
+		t.Fatalf("got %d cookies, want session, refresh and the cleared state cookie", n)
 	}
 	assertStateCleared(t, cookieNamed(t, rec, "oauth_github"))
 
@@ -223,6 +226,12 @@ func TestCallback_SetsSessionCookie(t *testing.T) {
 	if c.Value != "session-token-1" || c.Path != "/" || c.MaxAge != maxAge || c.Domain != "" ||
 		!c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("session cookie = %+v, want the new token, HttpOnly Secure Lax Path=/ MaxAge=%d", c, maxAge)
+	}
+	rc := cookieNamed(t, rec, "refresh")
+	maxAge = int(usecase.RefreshTTL / time.Second)
+	if rc.Value != "refresh-token-1" || rc.Path != "/" || rc.MaxAge != maxAge || rc.Domain != "" ||
+		!rc.HttpOnly || !rc.Secure || rc.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("refresh cookie = %+v, want the new token, HttpOnly Secure Lax Path=/ MaxAge=%d", rc, maxAge)
 	}
 	if len(e.sessions.members) != 1 || e.sessions.members[0] != testMemberID.String() {
 		t.Fatalf("sessions created for %v, want one for the linked member", e.sessions.members)

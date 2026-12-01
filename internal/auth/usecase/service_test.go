@@ -123,7 +123,8 @@ func TestVerifyEmail(t *testing.T) {
 		t.Fatalf("unknown token err = %v", err)
 	}
 	// Token marked used and member verified happen in one transaction.
-	if e.tx.calls != 1 || strings.Join(e.tokens.ops, ",") != "MarkUsed(tx)" || strings.Join(e.members.ops, ",") != "MarkVerified(tx)" {
+	if e.tx.calls != 1 || strings.Join(e.tokens.ops, ",") != "MarkUsed(tx)" ||
+		strings.Join(e.members.ops, ",") != "Lock(tx),MarkVerified(tx)" {
 		t.Fatalf("tx calls=%d tokens=%v members=%v", e.tx.calls, e.tokens.ops, e.members.ops)
 	}
 }
@@ -181,8 +182,8 @@ func TestSignIn_UnknownEmailAndWrongPasswordSameError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e.hasher.verifies = 0
 			tok, err := e.svc.SignIn(ctx, tc.email, tc.password)
-			if !errors.Is(err, authdomain.ErrInvalidCredentials) || tok != "" {
-				t.Fatalf("tok=%q err=%v, want ErrInvalidCredentials", tok, err)
+			if !errors.Is(err, authdomain.ErrInvalidCredentials) || tok != (Tokens{}) {
+				t.Fatalf("got tokens: %t, err=%v, want ErrInvalidCredentials", tok != (Tokens{}), err)
 			}
 			if e.hasher.verifies != 1 {
 				t.Fatalf("verifies = %d, want exactly 1", e.hasher.verifies)
@@ -199,11 +200,11 @@ func TestSignIn_Success(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := e.svc.Authenticate(ctx, tok)
+	m, err := e.svc.Authenticate(ctx, tok.Session)
 	if err != nil || m.Email != "a@x.com" {
 		t.Fatalf("m=%+v err=%v", m, err)
 	}
-	s := e.sessions.rows[string(authdomain.HashToken(tok))]
+	s := e.sessions.rows[string(authdomain.HashToken(tok.Session))]
 	if s.ExpiresAt.Sub(s.CreatedAt) != SessionTTL {
 		t.Fatalf("session TTL = %v", s.ExpiresAt.Sub(s.CreatedAt))
 	}
@@ -234,10 +235,10 @@ func TestSignIn_RotatesSessionToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a == b {
+	if a.Session == b.Session || a.Refresh == b.Refresh {
 		t.Fatal("two sign-ins must produce different tokens")
 	}
-	for _, tok := range []string{a, b} {
+	for _, tok := range []string{a.Session, b.Session} {
 		if _, err := e.svc.Authenticate(ctx, tok); err != nil {
 			t.Fatalf("token should authenticate: %v", err)
 		}
@@ -249,47 +250,18 @@ func TestSignOut(t *testing.T) {
 	ctx := context.Background()
 	e.signUpVerified(t, "a@x.com")
 	tok, _ := e.svc.SignIn(ctx, "a@x.com", goodPassword)
-	if err := e.svc.SignOut(ctx, tok); err != nil {
+	if err := e.svc.SignOut(ctx, tok.Session, tok.Refresh); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Authenticate(ctx, tok); !errors.Is(err, authdomain.ErrSessionNotFound) {
+	if _, err := e.svc.Authenticate(ctx, tok.Session); !errors.Is(err, authdomain.ErrSessionNotFound) {
 		t.Fatalf("err = %v, want ErrSessionNotFound", err)
 	}
-	if err := e.svc.SignOut(ctx, "never existed"); err != nil {
-		t.Fatalf("unknown token sign-out err = %v", err)
-	}
-}
-
-func TestAuthenticate_ExpiryAndSlidingRenewal(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	e.signUpVerified(t, "a@x.com")
-	tok, _ := e.svc.SignIn(ctx, "a@x.com", goodPassword)
-	key := authdomain.HashToken(tok)
-	start := e.sessions.rows[string(key)].ExpiresAt
-
-	e.clock.t = e.clock.t.Add(23 * time.Hour)
-	if _, err := e.svc.Authenticate(ctx, tok); err != nil {
-		t.Fatal(err)
-	}
-	if !e.sessions.rows[string(key)].ExpiresAt.Equal(start) {
-		t.Fatal("must not extend before 24h")
-	}
-
-	e.clock.t = e.clock.t.Add(2 * time.Hour) // 25h since sign-in
-	if _, err := e.svc.Authenticate(ctx, tok); err != nil {
-		t.Fatal(err)
-	}
-	if want := e.clock.t.Add(SessionTTL); !e.sessions.rows[string(key)].ExpiresAt.Equal(want) {
-		t.Fatalf("expires = %v, want %v", e.sessions.rows[string(key)].ExpiresAt, want)
-	}
-
-	e.clock.t = e.clock.t.Add(SessionTTL + time.Second)
-	if _, err := e.svc.Authenticate(ctx, tok); !errors.Is(err, authdomain.ErrSessionNotFound) {
-		t.Fatalf("expired err = %v, want ErrSessionNotFound", err)
-	}
-	if _, err := e.svc.Authenticate(ctx, "unknown"); !errors.Is(err, authdomain.ErrSessionNotFound) {
-		t.Fatalf("unknown err = %v", err)
+	for _, c := range []struct{ session, refresh string }{
+		{"never existed", "never existed"}, {"", ""}, {tok.Session, tok.Refresh},
+	} {
+		if err := e.svc.SignOut(ctx, c.session, c.refresh); err != nil {
+			t.Fatalf("sign-out with unknown or empty tokens: %v", err)
+		}
 	}
 }
 
@@ -329,11 +301,18 @@ func TestResetPassword_RevokesOtherSessions(t *testing.T) {
 	raw := e.mailer.lastToken(t)
 
 	e.tx.calls = 0
-	e.members.ops, e.tokens.ops, e.sessions.ops = nil, nil, nil
+	e.members.ops, e.tokens.ops, e.sessions.ops, e.refresh.ops = nil, nil, nil, nil
+	// The lock comes first: nothing has been read or written under it yet.
+	e.members.onLock = func() {
+		if len(e.tokens.ops) != 0 || len(e.sessions.ops) != 0 || len(e.refresh.ops) != 0 {
+			t.Errorf("writes before the lock: %v %v %v", e.tokens.ops, e.sessions.ops, e.refresh.ops)
+		}
+	}
 	if err := e.svc.ConfirmReset(ctx, raw, "another good password"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Authenticate(ctx, tok); !errors.Is(err, authdomain.ErrSessionNotFound) {
+	e.members.onLock = nil
+	if _, err := e.svc.Authenticate(ctx, tok.Session); !errors.Is(err, authdomain.ErrSessionNotFound) {
 		t.Fatalf("old session err = %v, want ErrSessionNotFound", err)
 	}
 	if _, err := e.svc.SignIn(ctx, "a@x.com", goodPassword); !errors.Is(err, authdomain.ErrInvalidCredentials) {
@@ -342,9 +321,12 @@ func TestResetPassword_RevokesOtherSessions(t *testing.T) {
 	if _, err := e.svc.SignIn(ctx, "a@x.com", "another good password"); err != nil {
 		t.Fatalf("new password should work: %v", err)
 	}
-	if e.tx.calls != 1 || e.tokens.ops[0] != "MarkUsed(tx)" ||
-		e.members.ops[0] != "SetPasswordHash(tx)" || e.sessions.ops[0] != "DeleteAllForMember(tx)" {
-		t.Fatalf("all three writes must run in one tx: calls=%d %v %v %v", e.tx.calls, e.tokens.ops, e.members.ops, e.sessions.ops)
+	// The two sign-ins above each took one more transaction.
+	if e.tx.calls != 2 || e.tokens.ops[0] != "MarkUsed(tx)" ||
+		strings.Join(e.members.ops, ",") != "Lock(tx),SetPasswordHash(tx)" ||
+		e.sessions.ops[0] != "DeleteAllForMember(tx)" || e.refresh.ops[0] != "DeleteAllForMember(tx)" {
+		t.Fatalf("every reset write must run in one locked tx: calls=%d %v %v %v %v",
+			e.tx.calls, e.tokens.ops, e.members.ops, e.sessions.ops, e.refresh.ops)
 	}
 }
 

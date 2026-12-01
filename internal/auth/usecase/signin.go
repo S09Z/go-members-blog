@@ -10,9 +10,9 @@ import (
 )
 
 // SignIn checks the credentials and starts a new session, returning the raw
-// session token for the cookie. Unknown email and wrong password both return
+// tokens for the cookies. Unknown email and wrong password both return
 // ErrInvalidCredentials, and exactly one password verification always runs.
-func (s *Service) SignIn(ctx context.Context, email, password string) (string, error) {
+func (s *Service) SignIn(ctx context.Context, email, password string) (Tokens, error) {
 	encoded := s.dummyHash
 	var m member.Member
 	found := false
@@ -25,15 +25,15 @@ func (s *Service) SignIn(ctx context.Context, email, password string) (string, e
 				encoded = got.PasswordHash
 			}
 		case !errors.Is(err, member.ErrMemberNotFound):
-			return "", fmt.Errorf("load member: %w", err)
+			return Tokens{}, fmt.Errorf("load member: %w", err)
 		}
 	}
 	ok, err := s.hasher.Verify(password, encoded)
 	if err != nil {
-		return "", fmt.Errorf("verify password: %w", err)
+		return Tokens{}, fmt.Errorf("verify password: %w", err)
 	}
 	if !ok || !found {
-		return "", authdomain.ErrInvalidCredentials
+		return Tokens{}, authdomain.ErrInvalidCredentials
 	}
 	return s.startSession(ctx, m.ID)
 }

@@ -43,8 +43,8 @@ func (s *Service) RequestReset(ctx context.Context, email string) error {
 }
 
 // ConfirmReset sets a new password from a reset token. Marking the token used,
-// storing the hash and revoking every session happen in one transaction.
-// A bad token returns ErrTokenInvalid.
+// storing the hash and revoking every session and refresh token happen in one
+// transaction. A bad token returns ErrTokenInvalid.
 func (s *Service) ConfirmReset(ctx context.Context, rawToken, newPassword string) error {
 	if err := s.checkPassword(ctx, newPassword); err != nil {
 		return err
@@ -59,6 +59,9 @@ func (s *Service) ConfirmReset(ctx context.Context, rawToken, newPassword string
 		}
 		if err := s.sessions.DeleteAllForMember(ctx, id); err != nil {
 			return fmt.Errorf("revoke sessions: %w", err)
+		}
+		if err := s.refresh.DeleteAllForMember(ctx, id); err != nil {
+			return fmt.Errorf("revoke refresh tokens: %w", err)
 		}
 		return nil
 	})
