@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -78,7 +77,6 @@ func (m *fakeMailer) lastToken(t *testing.T) string {
 }
 
 type fakeMembers struct {
-	mu   sync.Mutex
 	byID map[string]member.Member
 	ops  []string
 }
@@ -202,7 +200,7 @@ func (f *fakeTokens) MarkUsed(ctx context.Context, h []byte, at time.Time) error
 func (f *fakeTokens) DeleteForMember(_ context.Context, id uuid.UUID, p authdomain.Purpose) error {
 	kept := f.rows[:0]
 	for _, r := range f.rows {
-		if !(r.MemberID == id.String() && r.Purpose == p) {
+		if r.MemberID != id.String() || r.Purpose != p {
 			kept = append(kept, r)
 		}
 	}
