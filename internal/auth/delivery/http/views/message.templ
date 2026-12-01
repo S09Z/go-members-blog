@@ -1,0 +1,17 @@
+package authviews
+
+import (
+	sharedviews "github.com/s09z/go-members-blog/internal/delivery/http/views"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+)
+
+// Message renders a plain confirmation page with an optional link.
+templ Message(title, body, linkHref, linkText string, viewer *memberdomain.Member) {
+	@sharedviews.Layout(title, viewer) {
+		<h1 class="text-3xl font-semibold">{ title }</h1>
+		<p class="mt-4">{ body }</p>
+		if linkHref != "" {
+			<p class="mt-4"><a href={ templ.SafeURL(linkHref) } class="underline">{ linkText }</a></p>
+		}
+	}
+}

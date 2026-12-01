@@ -1,0 +1,222 @@
+// Package authhttp is the HTTP delivery layer of email + password sign-in.
+package authhttp
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/a-h/templ"
+
+	authviews "github.com/s09z/go-members-blog/internal/auth/delivery/http/views"
+	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
+	"github.com/s09z/go-members-blog/internal/auth/usecase"
+	delivery "github.com/s09z/go-members-blog/internal/delivery/http"
+	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
+	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
+)
+
+// CookieName is the session cookie's name.
+const CookieName = "session"
+
+// Service is what the handlers need from the auth use cases.
+type Service interface {
+	SignUp(ctx context.Context, email, password string) error
+	SignIn(ctx context.Context, email, password string) (string, error)
+	SignOut(ctx context.Context, rawSessionToken string) error
+	VerifyEmail(ctx context.Context, rawToken string) error
+	RequestReset(ctx context.Context, email string) error
+	ConfirmReset(ctx context.Context, rawToken, newPassword string) error
+}
+
+// Deps are the handler's dependencies.
+type Deps struct {
+	Service    Service
+	Errors     *httperr.Renderer
+	Logger     *slog.Logger
+	Limiter    middleware.Limiter
+	Clock      Clock
+	TrustProxy bool
+}
+
+// Handler serves the sign-up, verify, sign-in, sign-out and reset pages.
+type Handler struct {
+	Deps
+	floor time.Duration
+}
+
+// New returns a Handler.
+func New(d Deps) *Handler { return &Handler{Deps: d, floor: MinResponseTime} }
+
+// Register mounts the auth routes. Every POST is wrapped as
+// LimitFormBody → RateLimit → handler, so an oversize body or an exhausted
+// limit is answered before any credential check or password hashing.
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /signup", h.signUpForm)
+	mux.Handle("POST /signup", h.limited(h.signUp, delivery.SignUpRule(h.TrustProxy)))
+	mux.HandleFunc("GET /verify", h.verify)
+	mux.HandleFunc("GET /signin", h.signInForm)
+	mux.Handle("POST /signin", h.limited(h.signIn,
+		delivery.SignInIPRule(h.TrustProxy), delivery.SignInEmailRule(h.TrustProxy)))
+	mux.HandleFunc("POST /signout", h.signOut)
+	mux.HandleFunc("GET /reset", h.resetForm)
+	mux.Handle("POST /reset", h.limited(h.resetRequest, delivery.ResetRequestRule(h.TrustProxy)))
+	mux.HandleFunc("GET /reset/confirm", h.resetConfirmForm)
+	mux.Handle("POST /reset/confirm", h.limited(h.resetConfirm, delivery.ResetConfirmRule(h.TrustProxy)))
+}
+
+func (h *Handler) limited(fn http.HandlerFunc, rules ...middleware.Rule) http.Handler {
+	var next http.Handler = fn
+	for i := len(rules) - 1; i >= 0; i-- {
+		next = middleware.RateLimit(h.Limiter, rules[i])(next)
+	}
+	return delivery.LimitFormBody(next)
+}
+
+func (h *Handler) signUpForm(w http.ResponseWriter, r *http.Request) {
+	h.render(w, r, http.StatusOK, authviews.SignUp(authviews.FormData{}, delivery.ViewerFrom(r.Context())))
+}
+
+func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
+	start := h.Clock.Now()
+	c := readCredentials(r)
+	if f, ok := c.check(); !ok {
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context())))
+		return
+	}
+	err := h.Service.SignUp(r.Context(), c.email, c.password)
+	if f, ok := signUpProblem(c, err); err != nil && ok {
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context())))
+		return
+	}
+	if err != nil {
+		h.Errors.Render(w, r, err)
+		return
+	}
+	// New and duplicate addresses get this same page after the same delay.
+	pad(r.Context(), h.Clock, start, h.floor)
+	h.render(w, r, http.StatusOK, authviews.Message("Check your email",
+		"If the address can be used, we sent a message with the next steps. The link works once.",
+		"", "", delivery.ViewerFrom(r.Context())))
+}
+
+func (h *Handler) verify(w http.ResponseWriter, r *http.Request) {
+	if err := h.Service.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
+		h.Errors.Render(w, r, err)
+		return
+	}
+	h.render(w, r, http.StatusOK, authviews.Message("Email verified",
+		"Thanks. Your email address is confirmed.", "/signin", "Sign in", delivery.ViewerFrom(r.Context())))
+}
+
+func (h *Handler) signInForm(w http.ResponseWriter, r *http.Request) {
+	h.render(w, r, http.StatusOK, authviews.SignIn(authviews.FormData{}, delivery.ViewerFrom(r.Context())))
+}
+
+func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
+	c := readCredentials(r)
+	if f, ok := c.check(); !ok {
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignIn(f, delivery.ViewerFrom(r.Context())))
+		return
+	}
+	token, err := h.Service.SignIn(r.Context(), c.email, c.password)
+	if errors.Is(err, authdomain.ErrInvalidCredentials) {
+		// One message for an unknown email and a wrong password.
+		f := authviews.FormData{Email: c.email, FormError: msgBadCredentials}
+		h.render(w, r, http.StatusUnauthorized, authviews.SignIn(f, delivery.ViewerFrom(r.Context())))
+		return
+	}
+	if err != nil {
+		h.Errors.Render(w, r, err)
+		return
+	}
+	http.SetCookie(w, sessionCookie(token, int(usecase.SessionTTL/time.Second)))
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (h *Handler) signOut(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
+		if err := h.Service.SignOut(r.Context(), c.Value); err != nil {
+			h.Errors.Render(w, r, err)
+			return
+		}
+	}
+	http.SetCookie(w, sessionCookie("", -1))
+	http.Redirect(w, r, "/signin", http.StatusSeeOther)
+}
+
+func (h *Handler) resetForm(w http.ResponseWriter, r *http.Request) {
+	h.render(w, r, http.StatusOK, authviews.ResetRequest(authviews.FormData{}, delivery.ViewerFrom(r.Context())))
+}
+
+func (h *Handler) resetRequest(w http.ResponseWriter, r *http.Request) {
+	start := h.Clock.Now()
+	email := readCredentials(r).email
+	if email == "" {
+		f := authviews.FormData{EmailError: msgEmailRequired}
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.ResetRequest(f, delivery.ViewerFrom(r.Context())))
+		return
+	}
+	if err := h.Service.RequestReset(r.Context(), email); err != nil {
+		// Only known addresses reach the mailer, so surfacing this error
+		// would reveal which addresses exist. Log it and answer as usual.
+		h.Logger.ErrorContext(r.Context(), "request password reset", "error", err)
+	}
+	pad(r.Context(), h.Clock, start, h.floor)
+	h.render(w, r, http.StatusOK, authviews.Message("Check your email",
+		"If that address belongs to an account, we sent a link to reset the password. It works once and expires in 30 minutes.",
+		"", "", delivery.ViewerFrom(r.Context())))
+}
+
+func (h *Handler) resetConfirmForm(w http.ResponseWriter, r *http.Request) {
+	f := authviews.FormData{Token: r.URL.Query().Get("token")}
+	h.render(w, r, http.StatusOK, authviews.ResetConfirm(f, delivery.ViewerFrom(r.Context())))
+}
+
+func (h *Handler) resetConfirm(w http.ResponseWriter, r *http.Request) {
+	token, password := r.PostFormValue("token"), r.PostFormValue("password")
+	f := authviews.FormData{Token: token}
+	if password == "" {
+		f.PasswordError = msgPasswordRequired
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.ResetConfirm(f, delivery.ViewerFrom(r.Context())))
+		return
+	}
+	err := h.Service.ConfirmReset(r.Context(), token, password)
+	if msg, ok := passwordProblem(err); err != nil && ok {
+		f.PasswordError = msg
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.ResetConfirm(f, delivery.ViewerFrom(r.Context())))
+		return
+	}
+	if err != nil {
+		h.Errors.Render(w, r, err) // an invalid or used token maps to 400 in the composition root
+		return
+	}
+	h.render(w, r, http.StatusOK, authviews.Message("Password updated",
+		"Your password was changed and every other session was signed out.", "/signin", "Sign in",
+		delivery.ViewerFrom(r.Context())))
+}
+
+// sessionCookie builds the session cookie; maxAge -1 clears it. Set and clear
+// use the same attributes (and match middleware.Session's clearing cookie).
+func sessionCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name: CookieName, Value: value, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	}
+}
+
+// render writes the component to a buffer first so a template error becomes a
+// clean 500 page instead of a half-written response.
+func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
+	var buf bytes.Buffer
+	if err := c.Render(r.Context(), &buf); err != nil {
+		h.Errors.Render(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = buf.WriteTo(w)
+}
