@@ -14,7 +14,7 @@ func TestViewer_AnonymousByDefault(t *testing.T) {
 }
 
 func TestViewer_RoundTrip(t *testing.T) {
-	m := &memberdomain.Member{ID: 7}
+	m := &memberdomain.Member{ID: "7"}
 	if got := ViewerFrom(WithViewer(context.Background(), m)); got != m {
 		t.Fatalf("ViewerFrom = %v, want %v", got, m)
 	}

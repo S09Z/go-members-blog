@@ -210,8 +210,9 @@ func (q *Queries) GetSessionByHash(ctx context.Context, arg GetSessionByHashPara
 	return i, err
 }
 
-const markEmailTokenUsed = `-- name: MarkEmailTokenUsed :exec
-UPDATE email_tokens SET used_at = $1 WHERE token_hash = $2
+const markEmailTokenUsed = `-- name: MarkEmailTokenUsed :execrows
+UPDATE email_tokens SET used_at = $1
+WHERE token_hash = $2 AND used_at IS NULL
 `
 
 type MarkEmailTokenUsedParams struct {
@@ -219,9 +220,12 @@ type MarkEmailTokenUsedParams struct {
 	TokenHash []byte
 }
 
-func (q *Queries) MarkEmailTokenUsed(ctx context.Context, arg MarkEmailTokenUsedParams) error {
-	_, err := q.db.Exec(ctx, markEmailTokenUsed, arg.UsedAt, arg.TokenHash)
-	return err
+func (q *Queries) MarkEmailTokenUsed(ctx context.Context, arg MarkEmailTokenUsedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markEmailTokenUsed, arg.UsedAt, arg.TokenHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setEmailVerified = `-- name: SetEmailVerified :exec
