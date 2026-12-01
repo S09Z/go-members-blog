@@ -20,7 +20,15 @@ func TestLoad_RequiresBaseURLAndDatabaseURL(t *testing.T) {
 	}
 }
 
+func setMail(t *testing.T) {
+	t.Helper()
+	t.Setenv("MAIL_DRIVER", "smtp")
+	t.Setenv("MAIL_FROM", "blog@example.com")
+	t.Setenv("SMTP_ADDR", "localhost:1025")
+}
+
 func TestLoad_Defaults(t *testing.T) {
+	setMail(t)
 	t.Setenv("APP_ENV", "development")
 	t.Setenv("BASE_URL", "https://blog.localhost")
 	t.Setenv("DATABASE_URL", "postgres://x")
@@ -68,5 +76,61 @@ func TestLoad_RejectsUnknownAppEnv(t *testing.T) {
 		if _, err := config.Load(); err == nil {
 			t.Errorf("APP_ENV=%q must be rejected (development, preview or production only)", bad)
 		}
+	}
+}
+
+func baseEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("BASE_URL", "https://blog.localhost")
+	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("MAIL_DRIVER", "")
+	t.Setenv("MAIL_FROM", "")
+	t.Setenv("SMTP_ADDR", "")
+	t.Setenv("RESEND_API_KEY", "")
+}
+
+func TestConfig_MailDriverRequired(t *testing.T) {
+	baseEnv(t)
+	t.Setenv("MAIL_FROM", "blog@example.com")
+	_, err := config.Load()
+	if err == nil || !strings.Contains(err.Error(), "MAIL_DRIVER") {
+		t.Fatalf("empty MAIL_DRIVER must error naming it, got: %v", err)
+	}
+}
+
+func TestConfig_MailValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string // empty = ok
+	}{
+		{"smtp ok", map[string]string{"MAIL_DRIVER": "smtp", "MAIL_FROM": "a@b.c", "SMTP_ADDR": "localhost:1025"}, ""},
+		{"resend ok", map[string]string{"MAIL_DRIVER": "resend", "MAIL_FROM": "a@b.c", "RESEND_API_KEY": "k"}, ""},
+		{"unknown driver", map[string]string{"MAIL_DRIVER": "sendgrid", "MAIL_FROM": "a@b.c"}, "MAIL_DRIVER"},
+		{"from missing", map[string]string{"MAIL_DRIVER": "smtp", "SMTP_ADDR": "localhost:1025"}, "MAIL_FROM"},
+		{"smtp addr missing", map[string]string{"MAIL_DRIVER": "smtp", "MAIL_FROM": "a@b.c"}, "SMTP_ADDR"},
+		{"resend key missing", map[string]string{"MAIL_DRIVER": "resend", "MAIL_FROM": "a@b.c"}, "RESEND_API_KEY"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			baseEnv(t)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := config.Load()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				if cfg.MailDriver != tt.env["MAIL_DRIVER"] || cfg.MailFrom != "a@b.c" {
+					t.Errorf("cfg = %+v", cfg)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("want error naming %s, got %v", tt.wantErr, err)
+			}
+		})
 	}
 }
