@@ -265,14 +265,14 @@ func TestAuthenticate_ExpiryAndSlidingRenewal(t *testing.T) {
 	ctx := context.Background()
 	e.signUpVerified(t, "a@x.com")
 	tok, _ := e.svc.SignIn(ctx, "a@x.com", goodPassword)
-	key := string(authdomain.HashToken(tok))
-	start := e.sessions.rows[key].ExpiresAt
+	key := authdomain.HashToken(tok)
+	start := e.sessions.rows[string(key)].ExpiresAt
 
 	e.clock.t = e.clock.t.Add(23 * time.Hour)
 	if _, err := e.svc.Authenticate(ctx, tok); err != nil {
 		t.Fatal(err)
 	}
-	if !e.sessions.rows[key].ExpiresAt.Equal(start) {
+	if !e.sessions.rows[string(key)].ExpiresAt.Equal(start) {
 		t.Fatal("must not extend before 24h")
 	}
 
@@ -280,8 +280,8 @@ func TestAuthenticate_ExpiryAndSlidingRenewal(t *testing.T) {
 	if _, err := e.svc.Authenticate(ctx, tok); err != nil {
 		t.Fatal(err)
 	}
-	if want := e.clock.t.Add(SessionTTL); !e.sessions.rows[key].ExpiresAt.Equal(want) {
-		t.Fatalf("expires = %v, want %v", e.sessions.rows[key].ExpiresAt, want)
+	if want := e.clock.t.Add(SessionTTL); !e.sessions.rows[string(key)].ExpiresAt.Equal(want) {
+		t.Fatalf("expires = %v, want %v", e.sessions.rows[string(key)].ExpiresAt, want)
 	}
 
 	e.clock.t = e.clock.t.Add(SessionTTL + time.Second)
