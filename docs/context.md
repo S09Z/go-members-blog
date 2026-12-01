@@ -114,7 +114,7 @@ Where the mockups differ from the spec, the spec wins:
 | Newsletter | Anonymous email form on posts; free accounts get new stories | Members only, verified email, opt-in; no anonymous form |
 | New features | Gallery, categories, collections, private galleries, full-resolution downloads, saved items, search, share, about, contact, RSS, early access | None for now; leave out their menu items and controls |
 | Post data | Category, hero image, caption, camera, location, author, reading time, related posts | Unchanged: `title`, `slug`, `date`, `access`, optional `excerpt` |
-| Gating | CSS blur and hiding, "Preview as" switch in `localStorage` | Server-side only: gated viewers receive the excerpt, never the body |
+| Gating | Locked content blurred or hidden in CSS, "Preview as" switch in `localStorage` | Server-side only: gated viewers receive the excerpt, never the body |
 
 Pages in the spec or app with no mockup, to be styled from the same tokens and
 components: account (billing portal, newsletter toggle, linked accounts),
