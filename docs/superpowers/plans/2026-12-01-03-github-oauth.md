@@ -24,7 +24,7 @@
 - Never log the access token, the code, the client secret or the state value.
 - Google: scope `openid email`; only `email_verified = true` links or creates an account.
 - Both providers: link by email only to a member whose own email is verified (`email_verified_at` set). Spec: unverified members are not linked to OAuth accounts.
-- Refresh token: 32-byte `crypto/rand` value, SHA-256 hash stored with `family_id`, 30-day expiry, cookie `refresh` (`HttpOnly; Secure; SameSite=Strict; Path=/auth/refresh`). Each use rotates it; reuse of a used token revokes the family.
+- Refresh token: 32-byte `crypto/rand` value, SHA-256 hash stored with `family_id`, 30-day expiry, cookie `refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/`). The session middleware renews with it (no refresh endpoint). Each use rotates it; reuse within 10 seconds of first use issues a session only; later reuse revokes the family.
 - Session token lifetime is 15 minutes (replaces the Plan 2 30-day sliding session; Task 8 changes Plan 2 code).
 
 ## Review Focus
@@ -34,7 +34,7 @@
 3. **Unverified or missing primary email** — a GitHub account whose primary email is unverified must not link to, or create, a member by email. Test: `TestLink_IgnoresUnverifiedEmail` (Task 5).
 4. **Existing email, different provider** — a verified GitHub email matching an existing email/password member whose email is verified links to that member, and no second member is created. Test: `TestLink_VerifiedEmailLinksExistingMember` (Task 5).
 5. **GitHub user renames or changes email** — the same GitHub account (same provider user id) must still find its member after its email changes. Test: `TestLink_FindsByProviderUserIDFirst` (Task 5).
-6. **Refresh token reuse** — a refresh token used twice must revoke its whole family and return 401. Test: `TestRefresh_ReuseRevokesFamily` (Task 9).
+6. **Refresh token reuse** — a refresh token used again after the 10-second grace period must revoke its whole family; the request continues signed out. Parallel requests inside the grace period stay signed in. Tests: `TestRefresh_ReuseRevokesFamily`, `TestRefresh_ParallelUseWithinGrace` (Task 8).
 7. **Google unverified email** — a Google account with `email_verified = false` must not link or create. Test: `TestGoogleLink_IgnoresUnverifiedEmail` (Task 7).
 8. **Unverified local account with the same email (pre-hijacking)** — someone signs up with another person's email and never verifies it; the real owner then signs in with the provider. The sign-in must be rejected: no link, no new member, no session. Test: `TestLink_RejectsUnverifiedExistingMember` (Task 5).
 
@@ -175,18 +175,24 @@ Verification: `git log -1 --stat` lists this file only.
 ### Task 8: Refresh tokens and 15-minute sessions (changes Plan 2)
 
 **Files:**
-- Create: `db/migrations/00004_refresh_tokens.sql` (`refresh_tokens(token_hash bytea pk, family_id uuid, member_id uuid, expires_at, used_at null, created_at)`; `sessions` gains `family_id uuid`)
-- Modify: `internal/auth/usecase/sessions.go` (session lifetime 15 min, no sliding extend; sign-in creates a family)
-- Create: `internal/auth/usecase/refresh.go` (`Refresh(ctx, rawRefresh) (sessionToken, refreshToken, error)`, reuse detection)
-- Modify: `internal/auth/delivery/http/handler.go` (set `refresh` cookie on sign-in; `POST /auth/refresh` route; sign-out deletes the family)
-- Test: `internal/auth/usecase/refresh_test.go`, `internal/auth/delivery/http/refresh_handler_test.go`
+- Create: `db/migrations/00004_refresh_tokens.sql` (`refresh_tokens(token_hash bytea pk, family_id uuid, member_id uuid references members on delete cascade, expires_at, used_at null, created_at)`; `sessions` gains `family_id uuid`)
+- Create: `db/queries/refresh.sql` (mark used with one `UPDATE … WHERE used_at IS NULL … RETURNING`, so concurrent renewals have one winner)
+- Modify: `internal/auth/usecase/sessions.go`, `signin.go` (session lifetime 15 min, remove the sliding extend; sign-in creates a family)
+- Create: `internal/auth/usecase/refresh.go` (renewal, 10-second grace period, reuse detection)
+- Modify: `internal/auth/usecase/reset_password.go` (password reset also deletes all the member's refresh tokens)
+- Modify: `internal/delivery/http/middleware/session.go` (renew when there is no live session; set or clear both cookies)
+- Modify: `internal/delivery/http/router.go` (`GET /static/` and `/healthz` never read or rotate tokens, so no `Set-Cookie` on cacheable responses)
+- Modify: `internal/auth/delivery/http/handler.go`, `github_handler.go` or `provider_handler.go` (set the `refresh` cookie on every sign-in; sign-out finds the family from the refresh token, used or not, and clears both cookies)
+- Test: `internal/auth/usecase/refresh_test.go`, `internal/delivery/http/middleware/session_test.go`, `internal/auth/delivery/http/handler_test.go`
 
 **Interfaces:**
-- Produces: `POST /auth/refresh` → 200 with new cookies, or 401.
+- Produces: `Tokens{Session, Refresh string}`, returned by every sign-in.
+- Produces: `Refresh(ctx, rawRefresh string) (Renewal, error)` with `Renewal{Member member.Member; Tokens Tokens}`; `Tokens.Refresh` is empty for a grace-period renewal. An unknown, expired or reused token returns `authdomain.ErrSessionNotFound`.
+- Cookies: `session` Max-Age 15 minutes; `refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/`) Max-Age 30 days. No refresh route.
 
-- [ ] **Step 1: Failing tests** — `TestRefresh_RotatesToken`, `TestRefresh_ReuseRevokesFamily` (Review Focus 6), `TestSession_ExpiresAfter15Minutes`.
+- [ ] **Step 1: Failing tests** — `TestSession_ExpiresAfter15Minutes`, `TestRefresh_RotatesToken`, `TestRefresh_ReuseRevokesFamily` and `TestRefresh_ParallelUseWithinGrace` (Review Focus 6), `TestSessionMiddleware_RenewsExpiredSession`, `TestStatic_NeverRenews`, `TestSignOut_AfterSessionExpiryRevokesFamily`, `TestResetPassword_RevokesRefreshTokens`.
 - [ ] **Step 2: Run, see them fail.**
-- [ ] **Step 3: Implement** the migration, usecase and handler changes. Update the Plan 2 tests that assumed the 30-day sliding session.
+- [ ] **Step 3: Implement** the migration, usecase, middleware and handler changes. Update the Plan 2 tests that assumed the 30-day sliding session.
 - [ ] **Step 4: Run the full suite with `TEST_DATABASE_URL`; `make lint` 0 issues.**
 - [ ] **Step 5: Commit** `feat(auth): refresh tokens and 15-minute sessions`.
 
@@ -213,5 +219,5 @@ Verification: `git log -1 --stat` lists this file only.
 
 - **Spec coverage:** the flow (steps 1–4 of the spec), PKCE and state, verified-email linking, Preview gate, and the ASVS OAuth rows are each covered by a task.
 - **Not in this plan:** billing (Plan 4), newsletter (Plan 5), passkeys (Plan 7).
-- **Spec change:** the spec's Sessions and sign-in sections were updated for Google and refresh tokens on this branch, owner-approved in chat.
+- **Spec change:** the spec's Sessions and sign-in sections were updated for Google and refresh tokens on this branch, owner-approved in chat. The owner later chose renewal in the session middleware over a `POST /auth/refresh` endpoint.
 - **Open decision:** the spec leaves the Preview gate as "builder's call"; this plan uses a 404 on `APP_ENV=preview`.

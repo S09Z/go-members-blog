@@ -160,14 +160,21 @@ they wrote each step, and the blog actually works end to end locally.
   context. The session token expires after **15 minutes** of life. It is
   renewed with a refresh token, not by sliding.
 - **Refresh token:** random 32-byte token in an `HttpOnly`, `Secure`,
-  `SameSite=Strict` cookie named `refresh`, scoped to `Path=/auth/refresh` so
-  the browser sends it only to the refresh endpoint. The DB stores its SHA-256
-  hash with a 30-day expiry and a `family_id` (one per sign-in).
-- **Rotation:** each `POST /auth/refresh` returns a new session token and a new
-  refresh token and marks the old refresh token used. Reuse of a used refresh
-  token revokes every token in its family (reuse detection) and returns 401.
-- Session ID rotates on sign-in. Sign-out deletes the session and refresh
-  rows of the family.
+  `SameSite=Lax` cookie named `refresh` with `Path=/`. The DB stores its
+  SHA-256 hash with a 30-day expiry and a `family_id` (one per sign-in).
+- **Renewal:** there is no refresh endpoint. When a request has no live session
+  but carries a refresh token, the session middleware renews it and serves the
+  request as that member. Static assets and the health check never renew.
+- **Rotation:** each renewal issues a new session token and a new refresh token
+  and marks the old refresh token used (atomically, so only one request wins).
+- **Grace period and reuse detection:** a used refresh token presented again
+  within 10 seconds of its first use is treated as a parallel request: it gets
+  a new session token only. After that, reuse revokes every token in the family
+  and the request continues signed out. The accepted risk: a stolen token
+  replayed inside those 10 seconds obtains one 15-minute session.
+- Session ID rotates on sign-in. Sign-out finds the family from the refresh
+  token (used or not) and deletes its session and refresh rows. Password reset
+  deletes all of the member's sessions and refresh tokens.
 - CSRF: `SameSite=Lax` plus cross-origin request protection on every
   non-GET request (see Security libraries).
 
