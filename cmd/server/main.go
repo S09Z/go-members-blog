@@ -154,8 +154,8 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	// App allows one callback URL. Unmounted routes answer 404.
 	if cfg.Env != "preview" {
 		client := github.NewClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.BaseURL)
-		service := authusecase.NewGitHubService(client, members, authpg.NewOAuthAccountRepo(tx), tx, clk, authService)
-		modules = append(modules, authhttp.NewGitHubHandler(authhttp.GitHubDeps{
+		service := authusecase.NewOAuthService(client, members, authpg.NewOAuthAccountRepo(tx), tx, clk, authService)
+		modules = append(modules, authhttp.NewProviderHandler(authusecase.ProviderGitHub, authhttp.ProviderDeps{
 			Provider: client, Service: service, Errors: errs,
 		}))
 	}

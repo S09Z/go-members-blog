@@ -132,14 +132,15 @@ func TestProfile_PrimaryVerifiedEmail(t *testing.T) {
 			fake := &githubfake.Server{Token: "tok", UserID: 9007199254740993, Emails: tt.emails}
 			c := profileClient(t, fake.Handler())
 
-			got, err := c.Profile(context.Background(), "tok")
+			got, err := c.Profile(context.Background(), "tok", "")
 			if err != nil {
 				t.Fatalf("Profile: %v", err)
 			}
-			want := usecase.GitHubProfile{
-				ProviderUserID:       "9007199254740993", // no float rounding
-				PrimaryVerifiedEmail: tt.wantEmail,
-				PrimaryVerified:      tt.wantEmail != "",
+			want := usecase.ProviderProfile{
+				Provider:       "github",
+				ProviderUserID: "9007199254740993", // no float rounding
+				Email:          tt.wantEmail,
+				EmailVerified:  tt.wantEmail != "",
 			}
 			if got != want {
 				t.Fatalf("got %+v, want %+v", got, want)
@@ -165,7 +166,7 @@ func TestProfile_SendsAuthorizedAPIRequests(t *testing.T) {
 		_, _ = io.WriteString(w, `[]`)
 	}))
 
-	if _, err := c.Profile(context.Background(), "tok"); err != nil {
+	if _, err := c.Profile(context.Background(), "tok", ""); err != nil {
 		t.Fatalf("Profile: %v", err)
 	}
 	want := "GET /user,GET /user/emails?per_page=100"
@@ -177,7 +178,7 @@ func TestProfile_SendsAuthorizedAPIRequests(t *testing.T) {
 func TestProfile_RejectsWrongToken(t *testing.T) {
 	fake := &githubfake.Server{Token: "tok", UserID: 7}
 	c := profileClient(t, fake.Handler())
-	if _, err := c.Profile(context.Background(), "other-token"); err == nil ||
+	if _, err := c.Profile(context.Background(), "other-token", ""); err == nil ||
 		!strings.Contains(err.Error(), "status 401") {
 		t.Fatalf("err = %v, want a 401 error", err)
 	}
@@ -223,8 +224,8 @@ func TestProfile_ErrorsDoNotEchoTokenOrBody(t *testing.T) {
 				_, _ = io.WriteString(w, rep.body)
 			}))
 
-			got, err := c.Profile(context.Background(), "token-value")
-			if err == nil || got != (usecase.GitHubProfile{}) {
+			got, err := c.Profile(context.Background(), "token-value", "")
+			if err == nil || got != (usecase.ProviderProfile{}) {
 				t.Fatalf("got %+v, %v; want an error and an empty profile", got, err)
 			}
 			for _, s := range []string{"leaky-marker", "invalid character", "token-value"} {

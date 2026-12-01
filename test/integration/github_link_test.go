@@ -20,15 +20,16 @@ func TestGitHubLink_CreateStoresVerifiedPasswordlessMember(t *testing.T) {
 	pool := db.NewTestDB(t)
 	tx := db.NewTxManager(pool)
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	svc := authusecase.NewGitHubService(nil, memberpg.NewMemberRepo(tx), authpg.NewOAuthAccountRepo(tx),
+	svc := authusecase.NewOAuthService(nil, memberpg.NewMemberRepo(tx), authpg.NewOAuthAccountRepo(tx),
 		tx, fixedClock{now}, nil)
-	profile := authusecase.GitHubProfile{
-		ProviderUserID: "12345", PrimaryVerifiedEmail: "New@Example.com", PrimaryVerified: true,
+	profile := authusecase.ProviderProfile{
+		Provider: authusecase.ProviderGitHub, ProviderUserID: "12345",
+		Email: "New@Example.com", EmailVerified: true,
 	}
 
-	created, err := svc.LinkGitHub(ctx, profile)
+	created, err := svc.LinkOAuth(ctx, profile)
 	if err != nil {
-		t.Fatalf("LinkGitHub: %v", err)
+		t.Fatalf("LinkOAuth: %v", err)
 	}
 
 	var (
@@ -55,9 +56,9 @@ func TestGitHubLink_CreateStoresVerifiedPasswordlessMember(t *testing.T) {
 	}
 
 	// The next sign-in finds the same member and writes nothing new.
-	again, err := svc.LinkGitHub(ctx, profile)
+	again, err := svc.LinkOAuth(ctx, profile)
 	if err != nil || again.ID != created.ID {
-		t.Fatalf("second LinkGitHub: %q, %v; want %q", again.ID, err, created.ID)
+		t.Fatalf("second LinkOAuth: %q, %v; want %q", again.ID, err, created.ID)
 	}
 	var members, accounts int
 	err = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM members), (SELECT count(*) FROM oauth_accounts)`).

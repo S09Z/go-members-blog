@@ -1,15 +1,15 @@
-package github_test
+package oauth_test
 
 import (
 	"encoding/base64"
 	"regexp"
 	"testing"
 
-	"github.com/s09z/go-members-blog/internal/infrastructure/github"
+	"github.com/s09z/go-members-blog/internal/infrastructure/oauth"
 )
 
 func TestChallenge_RFC7636Vector(t *testing.T) {
-	got := github.Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+	got := oauth.Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
 	want := "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 	if got != want {
 		t.Fatalf("Challenge = %q, want %q", got, want)
@@ -17,11 +17,11 @@ func TestChallenge_RFC7636Vector(t *testing.T) {
 }
 
 func TestNewState(t *testing.T) {
-	a, err := github.NewState()
+	a, err := oauth.NewState()
 	if err != nil {
 		t.Fatalf("NewState: %v", err)
 	}
-	b, err := github.NewState()
+	b, err := oauth.NewState()
 	if err != nil {
 		t.Fatalf("NewState: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestNewState(t *testing.T) {
 }
 
 func TestNewVerifier(t *testing.T) {
-	v, err := github.NewVerifier()
+	v, err := oauth.NewVerifier()
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestNewVerifier(t *testing.T) {
 	if !regexp.MustCompile(`^[A-Za-z0-9._~-]+$`).MatchString(v) {
 		t.Errorf("verifier %q outside the unreserved set", v)
 	}
-	w, _ := github.NewVerifier()
+	w, _ := oauth.NewVerifier()
 	if v == w {
 		t.Fatal("two verifiers are equal")
 	}

@@ -11,9 +11,9 @@ import (
 
 const testAccessToken = "gho_test_access_token"
 
-// fakeProvider is a GitHubProvider that logs its calls.
+// fakeProvider is an OAuthProvider that logs its calls.
 type fakeProvider struct {
-	profile     GitHubProfile
+	profile     ProviderProfile
 	exchangeErr error
 	profileErr  error
 	calls       []string
@@ -27,32 +27,32 @@ func (f *fakeProvider) Exchange(context.Context, string, string) (string, error)
 	return testAccessToken, nil
 }
 
-func (f *fakeProvider) Profile(_ context.Context, accessToken string) (GitHubProfile, error) {
-	f.calls = append(f.calls, "Profile("+accessToken+")")
+func (f *fakeProvider) Profile(_ context.Context, accessToken, verifier string) (ProviderProfile, error) {
+	f.calls = append(f.calls, "Profile("+accessToken+","+verifier+")")
 	if f.profileErr != nil {
-		return GitHubProfile{}, f.profileErr
+		return ProviderProfile{}, f.profileErr
 	}
 	return f.profile, nil
 }
 
-// newFinishEnv wires a GitHubService to a real Service, which creates its
+// newFinishEnv wires an OAuthService to a real Service, which creates its
 // sessions, over shared fakes.
-func newFinishEnv(t *testing.T) (*env, *fakeProvider, *GitHubService) {
+func newFinishEnv(t *testing.T) (*env, *fakeProvider, *OAuthService) {
 	t.Helper()
 	e := newEnv(t)
 	provider := &fakeProvider{profile: verifiedProfile("reader@example.com")}
-	return e, provider, NewGitHubService(provider, e.members, newFakeOAuthAccounts(), e.tx, e.clock, e.svc)
+	return e, provider, NewOAuthService(provider, e.members, newFakeOAuthAccounts(), e.tx, e.clock, e.svc)
 }
 
-func TestFinishGitHub_CreatesSessionForLinkedMember(t *testing.T) {
+func TestFinishSignIn_CreatesSessionForLinkedMember(t *testing.T) {
 	e, provider, svc := newFinishEnv(t)
 	ctx := context.Background()
 
-	first, err := svc.FinishGitHub(ctx, "state", "state", "code", "verifier")
+	first, err := svc.FinishSignIn(ctx, "state", "state", "code", "verifier")
 	if err != nil {
-		t.Fatalf("FinishGitHub: %v", err)
+		t.Fatalf("FinishSignIn: %v", err)
 	}
-	if got, want := strings.Join(provider.calls, ","), "Exchange,Profile("+testAccessToken+")"; got != want {
+	if got, want := strings.Join(provider.calls, ","), "Exchange,Profile("+testAccessToken+",verifier)"; got != want {
 		t.Fatalf("provider calls = %q, want %q", got, want)
 	}
 	if first == "" || first == testAccessToken {
@@ -70,17 +70,17 @@ func TestFinishGitHub_CreatesSessionForLinkedMember(t *testing.T) {
 		t.Fatalf("session member %q expires %v, want %q and now+SessionTTL", sess.MemberID, sess.ExpiresAt, m.ID)
 	}
 
-	second, err := svc.FinishGitHub(ctx, "state", "state", "code", "verifier")
+	second, err := svc.FinishSignIn(ctx, "state", "state", "code", "verifier")
 	if err != nil {
-		t.Fatalf("second FinishGitHub: %v", err)
+		t.Fatalf("second FinishSignIn: %v", err)
 	}
 	if second == first || len(e.sessions.rows) != 2 {
 		t.Fatal("every sign-in must mint a new session token")
 	}
 }
 
-func TestFinishGitHub_FailureCreatesNoSession(t *testing.T) {
-	const both = "Exchange,Profile(" + testAccessToken + ")"
+func TestFinishSignIn_FailureCreatesNoSession(t *testing.T) {
+	const both = "Exchange,Profile(" + testAccessToken + ",verifier)"
 	tests := []struct {
 		name        string
 		cookieState string
@@ -99,7 +99,9 @@ func TestFinishGitHub_FailureCreatesNoSession(t *testing.T) {
 		},
 		{
 			"link fails", "state",
-			func(_ *env, p *fakeProvider) { p.profile = GitHubProfile{ProviderUserID: "12345"} },
+			func(_ *env, p *fakeProvider) {
+				p.profile = ProviderProfile{Provider: ProviderGitHub, ProviderUserID: "12345"}
+			},
 			authdomain.ErrOAuthNoVerifiedEmail, both,
 		},
 		{
@@ -112,7 +114,7 @@ func TestFinishGitHub_FailureCreatesNoSession(t *testing.T) {
 			e, provider, svc := newFinishEnv(t)
 			tt.setup(e, provider)
 
-			token, err := svc.FinishGitHub(context.Background(), "state", tt.cookieState, "code", "verifier")
+			token, err := svc.FinishSignIn(context.Background(), "state", tt.cookieState, "code", "verifier")
 			if !errors.Is(err, tt.wantErr) || token != "" {
 				t.Fatalf("got a token: %t, err = %v; want no token and %v", token != "", err, tt.wantErr)
 			}
