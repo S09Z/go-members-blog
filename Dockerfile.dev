@@ -1,0 +1,5 @@
+# Dev image: rebuilds and restarts the server on file changes (air).
+FROM golang:1.26-bookworm
+RUN go install github.com/air-verse/air@latest
+WORKDIR /app
+CMD ["air", "-c", ".air.toml"]

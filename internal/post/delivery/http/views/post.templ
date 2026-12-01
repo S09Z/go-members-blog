@@ -1,0 +1,36 @@
+package postviews
+
+import (
+	sharedviews "github.com/s09z/go-members-blog/internal/delivery/http/views"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+	"github.com/s09z/go-members-blog/internal/post/domain"
+	"github.com/s09z/go-members-blog/internal/post/usecase"
+)
+
+// Show renders one post. When v.Full is false only the excerpt and a prompt
+// are shown; the body is not even present in v.
+templ Show(v usecase.PostView, viewer *memberdomain.Member) {
+	@sharedviews.Layout(v.Post.Title, viewer) {
+		<article>
+			<h1 class="text-3xl font-semibold">{ v.Post.Title }</h1>
+			<p class="mt-1 text-sm text-neutral-500">
+				<time datetime={ v.Post.Date.Format("2006-01-02") }>{ v.Post.Date.Format("2 Jan 2006") }</time>
+				· { accessLabel(v.Post.Access) }
+			</p>
+			if v.Full {
+				<div class="mt-6 leading-7 [&_p]:mb-4">
+					@templ.Raw(v.Post.HTML)
+				</div>
+			} else {
+				<p class="mt-6 leading-7">{ v.Post.Excerpt }</p>
+				<div class="mt-6 rounded border border-neutral-300 p-4">
+					if v.Post.Access == domain.AccessPaid {
+						<a href="/account" class="underline">Become a paid member to read the rest.</a>
+					} else {
+						<a href="/signin" class="underline">Sign in to read the rest.</a>
+					}
+				</div>
+			}
+		</article>
+	}
+}

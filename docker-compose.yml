@@ -1,4 +1,4 @@
-# Local dependencies. The app and Caddy services are added in Plan 1 Task 6.
+# Local stack: Caddy (HTTPS on https://blog.localhost) -> app (air) -> Postgres.
 services:
   postgres:
     image: postgres:17
@@ -22,5 +22,37 @@ services:
       - "1025:1025" # SMTP
       - "8025:8025" # web UI
 
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    environment:
+      APP_ENV: development
+      PORT: "8080"
+      BASE_URL: https://blog.localhost
+      DATABASE_URL: postgres://blog:blog@postgres:5432/blog?sslmode=disable
+      TRUST_PROXY_HEADERS: "true" # only Caddy can reach the app
+    volumes:
+      - ./:/app
+      - gomod:/go/pkg/mod
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "8080" # not published to the host: reach it through Caddy
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - app
+
 volumes:
   pgdata:
+  gomod:
+  caddy_data:

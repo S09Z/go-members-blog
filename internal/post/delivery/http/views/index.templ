@@ -1,0 +1,38 @@
+// Package postviews holds the templ views for the post feature.
+package postviews
+
+import (
+	sharedviews "github.com/s09z/go-members-blog/internal/delivery/http/views"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+	"github.com/s09z/go-members-blog/internal/post/domain"
+)
+
+// Index lists posts, newest first.
+templ Index(posts []domain.Post, viewer *memberdomain.Member) {
+	@sharedviews.Layout("Member Blog", viewer) {
+		<h1 class="text-3xl font-semibold">Posts</h1>
+		<ul class="mt-6 space-y-6">
+			for _, p := range posts {
+				<li>
+					<a href={ templ.URL("/posts/" + p.Slug) } class="text-xl font-medium underline">{ p.Title }</a>
+					<p class="text-sm text-neutral-500">
+						<time datetime={ p.Date.Format("2006-01-02") }>{ p.Date.Format("2 Jan 2006") }</time>
+						· { accessLabel(p.Access) }
+					</p>
+					<p class="mt-1 text-neutral-700">{ p.Excerpt }</p>
+				</li>
+			}
+		</ul>
+	}
+}
+
+func accessLabel(a domain.Access) string {
+	switch a {
+	case domain.AccessMembers:
+		return "Members"
+	case domain.AccessPaid:
+		return "Paid"
+	default:
+		return "Public"
+	}
+}
