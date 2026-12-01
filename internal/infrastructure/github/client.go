@@ -8,8 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/s09z/go-members-blog/internal/auth/usecase"
 )
 
 // Public GitHub endpoints; tests point the Client at a fake instead.
@@ -76,6 +79,62 @@ func (c *Client) AuthorizeURL(state, challenge, redirectURI string) string {
 		"code_challenge_method": {"S256"},
 	}
 	return c.BaseURL + "/login/oauth/authorize?" + q.Encode()
+}
+
+// Profile reads the user id and primary verified email behind accessToken. An
+// account without a verified primary email is not an error: the profile just
+// carries no email.
+func (c *Client) Profile(ctx context.Context, accessToken string) (usecase.GitHubProfile, error) {
+	var user struct {
+		ID int64 `json:"id"`
+	}
+	if err := c.apiGet(ctx, accessToken, "/user", &user); err != nil {
+		return usecase.GitHubProfile{}, fmt.Errorf("request github user: %w", err)
+	}
+	if user.ID <= 0 {
+		return usecase.GitHubProfile{}, errors.New("request github user: no user id in response")
+	}
+	var emails []struct {
+		Email    string `json:"email"`
+		Primary  bool   `json:"primary"`
+		Verified bool   `json:"verified"`
+	}
+	// 100 is the largest page and far more addresses than an account holds.
+	if err := c.apiGet(ctx, accessToken, "/user/emails?per_page=100", &emails); err != nil {
+		return usecase.GitHubProfile{}, fmt.Errorf("request github emails: %w", err)
+	}
+	p := usecase.GitHubProfile{ProviderUserID: strconv.FormatInt(user.ID, 10)}
+	for _, e := range emails {
+		if e.Primary && e.Verified && e.Email != "" {
+			p.PrimaryVerifiedEmail, p.PrimaryVerified = e.Email, true
+			break
+		}
+	}
+	return p, nil
+}
+
+// apiGet decodes the JSON answer of an authenticated REST API call into out.
+func (c *Client) apiGet(ctx context.Context, accessToken, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.APIBaseURL+path, nil)
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("send request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(out); err != nil {
+		// The decoder's message can quote the body, so it is not wrapped.
+		return errors.New("invalid JSON in response")
+	}
+	return nil
 }
 
 // Exchange trades a code from this client's own redirect URI for an access token.
