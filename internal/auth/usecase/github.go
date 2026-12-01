@@ -27,11 +27,17 @@ type GitHubProvider interface {
 // GitHubService owns the decisions of the GitHub sign-in flow.
 type GitHubService struct {
 	provider GitHubProvider
+	members  MemberRepository
+	accounts OAuthAccountRepository
+	tx       TxRunner
+	clock    Clock
 }
 
 // NewGitHubService builds a GitHubService.
-func NewGitHubService(provider GitHubProvider) *GitHubService {
-	return &GitHubService{provider: provider}
+func NewGitHubService(provider GitHubProvider, members MemberRepository, accounts OAuthAccountRepository,
+	tx TxRunner, clock Clock,
+) *GitHubService {
+	return &GitHubService{provider: provider, members: members, accounts: accounts, tx: tx, clock: clock}
 }
 
 // FinishGitHub validates a callback and exchanges its code. state comes from the

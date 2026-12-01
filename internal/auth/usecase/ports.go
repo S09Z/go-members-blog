@@ -65,6 +65,13 @@ type MemberRepository interface {
 	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string) error
 }
 
+// OAuthAccountRepository stores which member each provider account signs in as.
+type OAuthAccountRepository interface {
+	// MemberID returns authdomain.ErrOAuthAccountNotFound for an unlinked account.
+	MemberID(ctx context.Context, provider, providerUserID string) (uuid.UUID, error)
+	Create(ctx context.Context, memberID uuid.UUID, provider, providerUserID string) error
+}
+
 // SessionRepository stores sessions by token hash.
 type SessionRepository interface {
 	Create(ctx context.Context, tokenHash []byte, memberID uuid.UUID, createdAt, expiresAt time.Time) error

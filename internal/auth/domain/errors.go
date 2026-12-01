@@ -19,6 +19,14 @@ var (
 	// ErrOAuthCallback means an OAuth callback does not belong to a sign-in this
 	// browser started (state mismatch) or carries no code.
 	ErrOAuthCallback = errors.New("oauth callback rejected")
+	// ErrOAuthAccountNotFound means no member is linked to the provider account.
+	ErrOAuthAccountNotFound = errors.New("oauth account not found")
+	// ErrOAuthNoVerifiedEmail means the provider account has no verified primary
+	// email, so it cannot link to or create a member.
+	ErrOAuthNoVerifiedEmail = errors.New("oauth account has no verified email")
+	// ErrOAuthEmailUnverified means a member already uses the provider's email but
+	// never verified it, so the provider account is not linked to them.
+	ErrOAuthEmailUnverified = errors.New("member email is not verified")
 )
 
 // ErrBreachedPassword means the password appears in a known breach corpus.
