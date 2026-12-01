@@ -1,0 +1,33 @@
+package authviews
+
+import (
+	sharedviews "github.com/s09z/go-members-blog/internal/delivery/http/views"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+)
+
+// ResetRequest renders the "send me a reset link" form.
+templ ResetRequest(f FormData, viewer *memberdomain.Member) {
+	@sharedviews.Layout("Reset your password", viewer) {
+		<h1 class="text-3xl font-semibold">Reset your password</h1>
+		<form method="post" action="/reset" class="mt-6 space-y-4">
+			@formError(f.FormError)
+			@emailField(f)
+			<button type="submit" class="underline">Send reset link</button>
+		</form>
+	}
+}
+
+// ResetConfirm renders the new-password form. The token from the emailed link
+// travels in a hidden field.
+templ ResetConfirm(f FormData, viewer *memberdomain.Member) {
+	@sharedviews.Layout("Choose a new password", viewer) {
+		<h1 class="text-3xl font-semibold">Choose a new password</h1>
+		<form method="post" action="/reset/confirm" class="mt-6 space-y-4">
+			@formError(f.FormError)
+			<input type="hidden" name="token" value={ f.Token }/>
+			@passwordField("new-password", f.PasswordError)
+			<p class="text-sm text-neutral-600">At least 12 characters.</p>
+			<button type="submit" class="underline">Set password</button>
+		</form>
+	}
+}

@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -27,6 +28,7 @@ func TestRules_Values(t *testing.T) {
 		{func(b bool) (string, int, time.Duration) { r := SignInEmailRule(b); return r.Name, r.Limit, r.Window }, "signin-email", 10, 15 * time.Minute},
 		{func(b bool) (string, int, time.Duration) { r := SignUpRule(b); return r.Name, r.Limit, r.Window }, "signup-ip", 5, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := ResetRequestRule(b); return r.Name, r.Limit, r.Window }, "reset-ip", 5, time.Hour},
+		{func(b bool) (string, int, time.Duration) { r := ResetConfirmRule(b); return r.Name, r.Limit, r.Window }, "reset-confirm-ip", 10, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := VerifyResendRule(b); return r.Name, r.Limit, r.Window }, "resend-ip", 3, time.Hour},
 	}
 	for _, tt := range tests {
@@ -71,5 +73,27 @@ func TestIPRules_UseClientIP(t *testing.T) {
 	}
 	if got := SignUpRule(false).KeyFunc(r); got != "9.9.9.9" {
 		t.Fatalf("untrusted: %q", got)
+	}
+}
+
+func TestLimitFormBody_CapsBody(t *testing.T) {
+	var readErr error
+	h := LimitFormBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, readErr = io.Copy(io.Discard, r.Body)
+	}))
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("a", maxFormBytes+1)))
+	r.ContentLength = -1 // chunked: the declared length cannot catch it
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if readErr == nil {
+		t.Fatal("oversize body was read without error")
+	}
+}
+
+func TestLimitFormBody_RejectsDeclaredOversize(t *testing.T) {
+	h := LimitFormBody(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("handler ran") }))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("a", maxFormBytes+1))))
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d", rec.Code)
 	}
 }

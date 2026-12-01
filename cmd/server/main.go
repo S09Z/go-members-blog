@@ -17,10 +17,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/s09z/go-members-blog/content"
+	authhttp "github.com/s09z/go-members-blog/internal/auth/delivery/http"
+	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
+	authpg "github.com/s09z/go-members-blog/internal/auth/repository/postgres"
+	authusecase "github.com/s09z/go-members-blog/internal/auth/usecase"
 	delivery "github.com/s09z/go-members-blog/internal/delivery/http"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
+	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
+	"github.com/s09z/go-members-blog/internal/infrastructure/clock"
 	"github.com/s09z/go-members-blog/internal/infrastructure/config"
 	"github.com/s09z/go-members-blog/internal/infrastructure/db"
+	"github.com/s09z/go-members-blog/internal/infrastructure/hasher"
+	"github.com/s09z/go-members-blog/internal/infrastructure/hibp"
+	"github.com/s09z/go-members-blog/internal/infrastructure/mail"
+	"github.com/s09z/go-members-blog/internal/infrastructure/ratelimit"
+	memberpg "github.com/s09z/go-members-blog/internal/member/repository/postgres"
 	posthttp "github.com/s09z/go-members-blog/internal/post/delivery/http"
 	postdomain "github.com/s09z/go-members-blog/internal/post/domain"
 	"github.com/s09z/go-members-blog/internal/post/repository/embedfs"
@@ -90,14 +101,39 @@ func run(ctx context.Context, stdout io.Writer) error {
 
 // newHandler wires every feature into one http.Handler. Later plans add their
 // repositories, use cases and modules here.
-func newHandler(_ config.Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handler, error) {
+func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handler, error) {
 	posts, err := embedfs.New(content.Posts)
 	if err != nil {
 		return nil, fmt.Errorf("load posts: %w", err)
 	}
 	postService := postusecase.NewService(posts)
 
-	errs := httperr.New(logger, httperr.Mapping{Err: postdomain.ErrNotFound, Status: http.StatusNotFound})
+	errs := httperr.New(logger,
+		httperr.Mapping{Err: postdomain.ErrNotFound, Status: http.StatusNotFound},
+		httperr.Mapping{Err: authdomain.ErrTokenInvalid, Status: http.StatusBadRequest},
+		httperr.Mapping{Err: authdomain.ErrTokenUsed, Status: http.StatusBadRequest},
+		httperr.Mapping{Err: authdomain.ErrTokenExpired, Status: http.StatusBadRequest},
+	)
+
+	var mailer authusecase.Mailer
+	switch cfg.MailDriver {
+	case "smtp":
+		mailer = mail.SMTP{Addr: cfg.SMTPAddr, From: cfg.MailFrom, Log: logger}
+	default: // config.Load only allows smtp or resend
+		mailer = mail.Resend{APIKey: cfg.ResendAPIKey, From: cfg.MailFrom, Log: logger}
+	}
+	tx := db.NewTxManager(pool)
+	clk := clock.System{}
+	authService, err := authusecase.NewService(
+		memberpg.NewMemberRepo(tx), authpg.NewSessionRepo(tx), authpg.NewTokenRepo(tx),
+		hasher.Argon2id{}, hibp.New(hibp.DefaultBaseURL), mailer, clk, tx, cfg.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("build auth service: %w", err)
+	}
+	authHandler := authhttp.New(authhttp.Deps{
+		Service: authService, Errors: errs, Logger: logger,
+		Limiter: ratelimit.NewPostgres(tx, clk), Clock: clk, TrustProxy: cfg.TrustProxyHeaders,
+	})
 
 	health := func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -113,7 +149,8 @@ func newHandler(_ config.Config, pool *pgxpool.Pool, logger *slog.Logger) (http.
 	return delivery.NewRouter(delivery.RouterDeps{
 		Logger:  logger,
 		Errors:  errs,
-		Modules: []delivery.Module{posthttp.New(postService, errs)},
+		Modules: []delivery.Module{posthttp.New(postService, errs), authHandler},
 		Health:  health,
+		Session: middleware.Session(authService, authhttp.CookieName),
 	}), nil
 }
