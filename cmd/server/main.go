@@ -31,6 +31,7 @@ import (
 	"github.com/s09z/go-members-blog/internal/infrastructure/hibp"
 	"github.com/s09z/go-members-blog/internal/infrastructure/mail"
 	"github.com/s09z/go-members-blog/internal/infrastructure/ratelimit"
+	memberhttp "github.com/s09z/go-members-blog/internal/member/delivery/http"
 	memberpg "github.com/s09z/go-members-blog/internal/member/repository/postgres"
 	posthttp "github.com/s09z/go-members-blog/internal/post/delivery/http"
 	postdomain "github.com/s09z/go-members-blog/internal/post/domain"
@@ -135,6 +136,11 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 		Limiter: ratelimit.NewPostgres(tx, clk), Clock: clk, TrustProxy: cfg.TrustProxyHeaders,
 	})
 
+	accountHandler := memberhttp.New(memberhttp.Deps{
+		Service: authService, Errors: errs, Logger: logger,
+		Limiter: ratelimit.NewPostgres(tx, clk), TrustProxy: cfg.TrustProxyHeaders,
+	})
+
 	health := func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -149,7 +155,7 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	return delivery.NewRouter(delivery.RouterDeps{
 		Logger:  logger,
 		Errors:  errs,
-		Modules: []delivery.Module{posthttp.New(postService, errs), authHandler},
+		Modules: []delivery.Module{posthttp.New(postService, errs), authHandler, accountHandler},
 		Health:  health,
 		Session: middleware.Session(authService, authhttp.CookieName),
 	}), nil
