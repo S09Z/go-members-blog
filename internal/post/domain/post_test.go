@@ -8,8 +8,8 @@ import (
 )
 
 func TestCanBeReadBy(t *testing.T) {
-	free := &memberdomain.Member{ID: 1, Tier: memberdomain.TierFree}
-	paid := &memberdomain.Member{ID: 2, Tier: memberdomain.TierPaid}
+	free := &memberdomain.Member{ID: "1", Tier: memberdomain.TierFree}
+	paid := &memberdomain.Member{ID: "2", Tier: memberdomain.TierPaid}
 
 	tests := []struct {
 		name   string

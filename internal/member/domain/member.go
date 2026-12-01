@@ -15,7 +15,7 @@ const (
 
 // Member is a signed-in person.
 type Member struct {
-	ID              int64
+	ID              string // canonical UUID text; domain stays standard-library only
 	Email           string
 	Name            string
 	EmailVerifiedAt *time.Time

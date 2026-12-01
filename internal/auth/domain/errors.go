@@ -12,6 +12,8 @@ var (
 	ErrTokenExpired = errors.New("token expired")
 	// ErrTokenUsed means the token was already consumed.
 	ErrTokenUsed = errors.New("token already used")
+	// ErrSessionNotFound means no live session matches the presented hash.
+	ErrSessionNotFound = errors.New("session not found")
 	// ErrInvalidCredentials is the single answer for unknown email and wrong password.
 	ErrInvalidCredentials = errors.New("invalid credentials")
 )

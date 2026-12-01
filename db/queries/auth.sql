@@ -41,8 +41,9 @@ SELECT * FROM email_tokens
 WHERE token_hash = sqlc.arg(token_hash) AND purpose = sqlc.arg(purpose)
   AND used_at IS NULL AND expires_at > sqlc.arg(now);
 
--- name: MarkEmailTokenUsed :exec
-UPDATE email_tokens SET used_at = sqlc.arg(used_at) WHERE token_hash = sqlc.arg(token_hash);
+-- name: MarkEmailTokenUsed :execrows
+UPDATE email_tokens SET used_at = sqlc.arg(used_at)
+WHERE token_hash = sqlc.arg(token_hash) AND used_at IS NULL;
 
 -- name: DeleteEmailTokensForMember :exec
 DELETE FROM email_tokens WHERE member_id = sqlc.arg(member_id) AND purpose = sqlc.arg(purpose);
