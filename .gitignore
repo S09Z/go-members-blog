@@ -1,0 +1,19 @@
+# local config and secrets
+.env
+.env.*
+!.env.example
+
+# tools and build output
+/bin/
+/tmp/
+/dist/
+*.test
+*.out
+
+# agent scratch space
+/.superpowers/
+
+# editor / OS
+.idea/
+.vscode/
+.DS_Store

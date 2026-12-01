@@ -1,0 +1,96 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - gosec
+    - revive
+    - depguard
+  settings:
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: error-return
+        - name: error-naming
+        - name: var-naming
+    depguard:
+      rules:
+        # domain: standard library and other features' domain packages only.
+        domain:
+          list-mode: strict
+          files:
+            - "**/domain/*.go"
+          allow:
+            - $gostd
+            - github.com/s09z/go-member-blog-app/internal/member/domain
+            - github.com/s09z/go-member-blog-app/internal/auth/domain
+            - github.com/s09z/go-member-blog-app/internal/billing/domain
+            - github.com/s09z/go-member-blog-app/internal/post/domain
+            - github.com/s09z/go-member-blog-app/internal/newsletter/domain
+          deny:
+            - pkg: net/http
+              desc: domain must stay free of HTTP
+            - pkg: database/sql
+              desc: domain must stay free of SQL
+            - pkg: os
+              desc: domain must not touch the OS
+            - pkg: context
+              desc: domain has no I/O, so no context
+        # usecase: no HTTP, no SQL drivers, no outer layers.
+        usecase:
+          files:
+            - "**/usecase/*.go"
+          deny:
+            - pkg: net/http
+              desc: use cases must not depend on HTTP
+            - pkg: database/sql
+              desc: use cases must not depend on SQL
+            - pkg: github.com/jackc/pgx
+              desc: use cases must not depend on the database driver
+            - pkg: github.com/s09z/go-member-blog-app/internal/infrastructure
+              desc: use cases must not import infrastructure; declare a port instead
+            - pkg: github.com/s09z/go-member-blog-app/internal/delivery
+              desc: use cases must not import delivery
+            - pkg: github.com/s09z/go-member-blog-app/internal/member/repository
+              desc: use cases must not import repositories
+            - pkg: github.com/s09z/go-member-blog-app/internal/auth/repository
+              desc: use cases must not import repositories
+            - pkg: github.com/s09z/go-member-blog-app/internal/billing/repository
+              desc: use cases must not import repositories
+            - pkg: github.com/s09z/go-member-blog-app/internal/post/repository
+              desc: use cases must not import repositories
+            - pkg: github.com/s09z/go-member-blog-app/internal/newsletter/repository
+              desc: use cases must not import repositories
+            - pkg: github.com/s09z/go-member-blog-app/internal/member/delivery
+              desc: use cases must not import delivery
+            - pkg: github.com/s09z/go-member-blog-app/internal/auth/delivery
+              desc: use cases must not import delivery
+            - pkg: github.com/s09z/go-member-blog-app/internal/billing/delivery
+              desc: use cases must not import delivery
+            - pkg: github.com/s09z/go-member-blog-app/internal/post/delivery
+              desc: use cases must not import delivery
+            - pkg: github.com/s09z/go-member-blog-app/internal/newsletter/delivery
+              desc: use cases must not import delivery
+  exclusions:
+    generated: lax
+    paths:
+      - internal/infrastructure/db/sqlc
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+
+formatters:
+  enable:
+    - goimports
+  exclusions:
+    generated: lax
