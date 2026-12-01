@@ -44,9 +44,13 @@ English).
 - [x] Plan 1 — Foundation: Tasks 1–6 built and tested locally; Task 7 files written
       (CI, deploy workflow, ADRs, ASVS tracker) but **not yet run on GitHub/Vercel**
       (needs the owner steps below)
-- [x] Plan 2 — Email + password auth: plan written
-      (`docs/superpowers/plans/2026-12-01-02-email-password-auth.md`), **awaiting owner
-      approval and execution-method choice; implementation not started**
+- [x] Plan 2 — Email + password auth: built and reviewed on branch
+      `feat/email-password-auth` (commits ad71f08..7d9a93c)
+      Verification: integration flow test passes with `TEST_DATABASE_URL`; `make lint`
+      0 issues; `make check-generated` passes; `make vuln` **FAILS** on 31 Go
+      standard-library vulnerabilities fixed in go1.26.9–1.26.11 (project pins go1.26.0;
+      toolchain bump is an owner decision). **Not yet merged to main or deployed**; the
+      owner to-do list below is still open.
 - [ ] Plans 3–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the
@@ -65,11 +69,26 @@ auth and billing plans (2–4).
 - GitHub repository secrets for CI/deploy: `VERCEL_TOKEN`, `VERCEL_ORG_ID`,
   `VERCEL_PROJECT_ID`, `PROD_DATABASE_URL`, `PREVIEW_DATABASE_URL`; Vercel env
   vars per environment: `APP_ENV`, `BASE_URL`, `DATABASE_URL`,
-  `TRUST_PROXY_HEADERS=true`.
+  `TRUST_PROXY_HEADERS=true`, `MAIL_DRIVER`, `MAIL_FROM`, `RESEND_API_KEY`
+  (production uses `MAIL_DRIVER=resend`). Locally, `APP_ENV=development` needs
+  `MAIL_DRIVER=smtp` and `SMTP_ADDR` (Mailpit).
 - Branch protection on `main`: require `generate`, `test`, `lint`, `vuln`,
   `secrets`.
 - First run on a Docker host: `docker compose up` (Caddy, app, Postgres) was
   not verifiable in the authoring container.
+- Owner decisions from Plan 2 review:
+  - Cookie lifetime: the session row slides, but the cookie Max-Age is fixed at
+    sign-in. Decide: refresh the cookie in the session middleware, or change the
+    spec wording (spec says "sliding").
+  - `GET /verify` consumes the single-use token; email link scanners can burn it.
+    Decide: keep it, or add a GET page with a POST confirm.
+  - Go toolchain: bump go.mod to a go1.26.x that fixes the stdlib
+    vulnerabilities (affects CI and Vercel).
+  - SMTP mail driver is accepted when `APP_ENV=production`; decide whether to
+    reject it.
+  - Deferred minors are listed in
+    `.superpowers/sdd/2026-12-01-02-email-password-auth/progress.md` (not
+    committed; keep as reference only).
 
 ## Domain glossary
 
