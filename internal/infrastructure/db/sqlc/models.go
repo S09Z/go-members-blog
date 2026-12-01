@@ -6,10 +6,38 @@ package sqlc
 
 import (
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type EmailToken struct {
+	TokenHash []byte
+	MemberID  pgtype.UUID
+	Purpose   string
+	ExpiresAt time.Time
+	UsedAt    pgtype.Timestamptz
+}
+
+type Member struct {
+	ID               pgtype.UUID
+	Email            string
+	EmailVerifiedAt  pgtype.Timestamptz
+	PasswordHash     pgtype.Text
+	Name             pgtype.Text
+	AvatarUrl        pgtype.Text
+	StripeCustomerID pgtype.Text
+	CreatedAt        time.Time
+}
 
 type RateLimit struct {
 	Key         string
 	WindowStart time.Time
 	Count       int32
+}
+
+type Session struct {
+	TokenHash []byte
+	MemberID  pgtype.UUID
+	ExpiresAt time.Time
+	CreatedAt time.Time
 }
