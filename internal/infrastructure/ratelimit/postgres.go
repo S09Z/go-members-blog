@@ -24,10 +24,14 @@ func NewPostgres(tx *db.TxManager, c clock.Clock) *Limiter {
 }
 
 // Allow records one hit for key and reports whether it is within limit for the
-// current window. On a database error the caller decides fail-open or closed.
+// current window. The hit is committed immediately and independently of any
+// transaction in ctx: a sign-in use case that rolls back on a wrong password
+// must not also roll back the attempt count, and the counter row must not stay
+// locked for the caller's whole transaction. On a database error the caller
+// decides fail-open or closed.
 func (l *Limiter) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
 	start := l.clock.Now().Truncate(window)
-	count, err := l.tx.Q(ctx).IncrementRateLimit(ctx, sqlc.IncrementRateLimitParams{Key: key, WindowStart: start})
+	count, err := l.tx.QAutocommit().IncrementRateLimit(ctx, sqlc.IncrementRateLimitParams{Key: key, WindowStart: start})
 	if err != nil {
 		return false, fmt.Errorf("increment rate limit %q: %w", key, err)
 	}
@@ -36,7 +40,7 @@ func (l *Limiter) Allow(ctx context.Context, key string, limit int, window time.
 
 // Cleanup deletes windows that started before the given time.
 func (l *Limiter) Cleanup(ctx context.Context, before time.Time) error {
-	if err := l.tx.Q(ctx).DeleteRateLimitsBefore(ctx, before); err != nil {
+	if err := l.tx.QAutocommit().DeleteRateLimitsBefore(ctx, before); err != nil {
 		return fmt.Errorf("delete old rate limits: %w", err)
 	}
 	return nil

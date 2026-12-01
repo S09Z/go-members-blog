@@ -74,10 +74,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Apply migrations to the shared preview database so Preview deployments
-  # match the PR's schema. Same-repo PRs only (fork PRs get no secrets).
+  # match the PR's schema. Same-repo PRs only (fork PRs get no secrets); Dependabot
+  # PRs are skipped because Dependabot runs only see Dependabot secrets.
   # Migrations must be forward-only and additive.
   migrate-preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     needs: [test]
     runs-on: ubuntu-latest
     steps:

@@ -143,3 +143,35 @@ func TestShippedPostsAreValid(t *testing.T) {
 		t.Fatalf("expected at least 3 sample posts, got %d", len(all))
 	}
 }
+
+func TestLoad_RejectsDuplicateFrontMatterKeys(t *testing.T) {
+	for name, body := range map[string]string{
+		"paid-then-public": "---\ntitle: T\nslug: t\ndate: 2026-11-30\naccess: paid\naccess: public\n---\nBody\n",
+		"public-then-paid": "---\ntitle: T\nslug: t\ndate: 2026-11-30\naccess: public\naccess: paid\n---\nBody\n",
+	} {
+		if _, err := embedfs.New(fsWith(map[string]string{name + ".md": body})); err == nil {
+			t.Errorf("%s: a repeated front matter key must stop the app, not pick one silently", name)
+		}
+	}
+}
+
+func TestLoad_GatedPostMustStartWithParagraphOrSetExcerpt(t *testing.T) {
+	head := "---\ntitle: T\nslug: t\ndate: 2026-11-30\naccess: paid\n"
+	listFirst := "- SECRET list item\n\nLater paragraph SECRET2.\n"
+
+	if _, err := embedfs.New(fsWith(map[string]string{"a.md": head + "---\n" + listFirst})); err == nil {
+		t.Error("a gated post starting with a list and no explicit excerpt would leak a later paragraph as its teaser")
+	}
+	repo, err := embedfs.New(fsWith(map[string]string{"b.md": head + "excerpt: Safe teaser\n---\n" + listFirst}))
+	if err != nil {
+		t.Fatalf("an explicit excerpt makes it safe: %v", err)
+	}
+	p, _ := repo.BySlug(context.Background(), "t")
+	if p.Excerpt != "Safe teaser" {
+		t.Errorf("Excerpt = %q", p.Excerpt)
+	}
+	public := strings.Replace(head, "access: paid", "access: public", 1)
+	if _, err := embedfs.New(fsWith(map[string]string{"c.md": public + "---\n" + listFirst})); err != nil {
+		t.Errorf("public posts are not gated; list-first is fine: %v", err)
+	}
+}

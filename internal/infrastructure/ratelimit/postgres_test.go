@@ -2,6 +2,7 @@ package ratelimit_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -82,5 +83,30 @@ func TestCleanup_RemovesOldWindows(t *testing.T) {
 	}
 	if n := rows(); n != 1 {
 		t.Fatalf("rows after cleanup = %d, want 1", n)
+	}
+}
+
+// A sign-in use case may run inside a transaction that rolls back on a wrong
+// password. The attempt must still count, or guessing would be unlimited.
+func TestAllow_CountsEvenWhenCallersTransactionRollsBack(t *testing.T) {
+	pool := db.NewTestDB(t)
+	tm := db.NewTxManager(pool)
+	l := ratelimit.NewPostgres(tm, &clock.Fixed{T: t0})
+	ctx := context.Background()
+
+	for i := 0; i < 5; i++ {
+		_ = tm.WithinTx(ctx, func(ctx context.Context) error {
+			if _, err := l.Allow(ctx, "signin", 3, time.Minute); err != nil {
+				return err
+			}
+			return errors.New("wrong password") // forces rollback
+		})
+	}
+	allowed, err := l.Allow(ctx, "signin", 3, time.Minute)
+	if err != nil {
+		t.Fatalf("Allow: %v", err)
+	}
+	if allowed {
+		t.Fatal("5 failed attempts rolled back must still exhaust a limit of 3")
 	}
 }

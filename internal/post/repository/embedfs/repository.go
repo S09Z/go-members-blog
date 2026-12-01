@@ -6,6 +6,7 @@ package embedfs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"gopkg.in/yaml.v3"
 
 	"github.com/s09z/go-members-blog/internal/post/domain"
 )
@@ -72,6 +74,9 @@ func (r *Repository) BySlug(_ context.Context, slug string) (domain.Post, error)
 }
 
 func parse(md goldmark.Markdown, src []byte) (domain.Post, error) {
+	if err := rejectDuplicateKeys(src); err != nil {
+		return domain.Post{}, err
+	}
 	ctx := parser.NewContext()
 	doc := md.Parser().Parse(text.NewReader(src), parser.WithContext(ctx))
 	fm := meta.Get(ctx)
@@ -105,7 +110,17 @@ func parse(md goldmark.Markdown, src []byte) (domain.Post, error) {
 		excerpt, _ = v.(string)
 	}
 	if strings.TrimSpace(excerpt) == "" {
-		excerpt = firstParagraph(doc, src)
+		if access != domain.AccessPublic {
+			// Gated viewers see only the excerpt, so it must be the post's
+			// opening paragraph, never text taken from further down.
+			opening, ok := openingParagraph(doc, src)
+			if !ok {
+				return domain.Post{}, errors.New("a members/paid post must start with a paragraph or set `excerpt` in its front matter")
+			}
+			excerpt = opening
+		} else {
+			excerpt = firstParagraph(doc, src)
+		}
 	}
 
 	var body bytes.Buffer
@@ -149,26 +164,60 @@ func dateField(fm map[string]any, key string) (time.Time, error) {
 	}
 }
 
-// firstParagraph returns the plain text of the document's first paragraph.
+// firstParagraph returns the plain text of the document's first paragraph,
+// wherever it appears.
 func firstParagraph(doc ast.Node, src []byte) string {
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
-		if n.Kind() != ast.KindParagraph {
-			continue
+		if n.Kind() == ast.KindParagraph {
+			return paragraphText(n, src)
 		}
-		var b strings.Builder
-		_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
-			if !entering {
-				return ast.WalkContinue, nil
-			}
-			if t, ok := c.(*ast.Text); ok {
-				b.Write(t.Segment.Value(src))
-				if t.SoftLineBreak() || t.HardLineBreak() {
-					b.WriteByte(' ')
-				}
-			}
-			return ast.WalkContinue, nil
-		})
-		return strings.TrimSpace(b.String())
 	}
 	return ""
+}
+
+func paragraphText(n ast.Node, src []byte) string {
+	var b strings.Builder
+	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		if t, ok := c.(*ast.Text); ok {
+			b.Write(t.Segment.Value(src))
+			if t.SoftLineBreak() || t.HardLineBreak() {
+				b.WriteByte(' ')
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	return strings.TrimSpace(b.String())
+}
+
+// openingParagraph returns the text of the document's first block if it is a
+// non-empty paragraph.
+func openingParagraph(doc ast.Node, src []byte) (string, bool) {
+	first := doc.FirstChild()
+	if first == nil || first.Kind() != ast.KindParagraph {
+		return "", false
+	}
+	text := paragraphText(first, src)
+	return text, text != ""
+}
+
+// rejectDuplicateKeys fails when the front matter repeats a key. The Markdown
+// parser keeps the last value, so a stray second `access:` line could turn a
+// paid post public without any error.
+func rejectDuplicateKeys(src []byte) error {
+	rest, ok := bytes.CutPrefix(src, []byte("---\n"))
+	if !ok {
+		return nil // missing front matter is reported by the field checks
+	}
+	block, _, found := bytes.Cut(rest, []byte("\n---"))
+	if !found {
+		return nil
+	}
+	var fm map[string]any
+	if err := yaml.Unmarshal(block, &fm); err != nil {
+		return fmt.Errorf("invalid front matter: %w", err) // yaml.v3 rejects repeated keys
+	}
+	return nil
 }

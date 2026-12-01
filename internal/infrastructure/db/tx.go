@@ -58,3 +58,8 @@ func (m *TxManager) Q(ctx context.Context) *sqlc.Queries {
 	}
 	return sqlc.New(m.pool)
 }
+
+// QAutocommit returns queries bound to the pool, ignoring any transaction in
+// the context. Use it for work that must survive the caller's rollback, such
+// as rate-limit counters.
+func (m *TxManager) QAutocommit() *sqlc.Queries { return sqlc.New(m.pool) }
