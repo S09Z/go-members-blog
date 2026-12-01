@@ -41,7 +41,9 @@ English).
 
 - [x] Design spec approved
 - [x] Roadmap (7 plans) and Plan 1 (Foundation) written
-- [ ] Plan 1 — Foundation: not started (execution method not yet chosen)
+- [x] Plan 1 — Foundation: Tasks 1–6 built and tested locally; Task 7 files written
+      (CI, deploy workflow, ADRs, ASVS tracker) but **not yet run on GitHub/Vercel**
+      (needs the owner steps below)
 - [ ] Plans 2–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the
@@ -49,14 +51,22 @@ auth and billing plans (2–4).
 
 ## Open items / owner to-dos
 
-- GitHub repo name (`owner/name`) — nothing is pushed yet; **this container is
-  ephemeral, so push before the session ends**. Module path is `memberblog`
-  until the repo name is known.
-- Vercel project, Neon (prod + preview branches), Resend account + verified
-  domain, two GitHub OAuth Apps (local, production), Stripe test account with
-  one monthly Price, Stripe CLI.
-- Confirm Vercel's Go runtime status (labelled Beta in some docs) when
-  wiring deployment.
+- Repository: `S09Z/go-members-blog` (module `github.com/s09z/go-members-blog`).
+  It was empty when cloned; Plan 1's branch `feat/foundation` still has to be
+  pushed (needs push access). **This container is ephemeral — push before the
+  session ends.**
+- Vercel project (Framework Preset: Go — confirm against Vercel's current Go
+  docs, which could not be fetched here), Neon (prod + preview branches),
+  Resend account + verified domain, two GitHub OAuth Apps (local, production),
+  Stripe test account with one monthly Price, Stripe CLI.
+- GitHub repository secrets for CI/deploy: `VERCEL_TOKEN`, `VERCEL_ORG_ID`,
+  `VERCEL_PROJECT_ID`, `PROD_DATABASE_URL`, `PREVIEW_DATABASE_URL`; Vercel env
+  vars per environment: `APP_ENV`, `BASE_URL`, `DATABASE_URL`,
+  `TRUST_PROXY_HEADERS=true`.
+- Branch protection on `main`: require `generate`, `test`, `lint`, `vuln`,
+  `secrets`.
+- First run on a Docker host: `docker compose up` (Caddy, app, Postgres) was
+  not verifiable in the authoring container.
 
 ## Domain glossary
 
