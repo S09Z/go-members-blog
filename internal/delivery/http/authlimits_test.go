@@ -29,6 +29,7 @@ func TestRules_Values(t *testing.T) {
 		{func(b bool) (string, int, time.Duration) { r := SignUpRule(b); return r.Name, r.Limit, r.Window }, "signup-ip", 5, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := ResetRequestRule(b); return r.Name, r.Limit, r.Window }, "reset-ip", 5, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := ResetConfirmRule(b); return r.Name, r.Limit, r.Window }, "reset-confirm-ip", 10, time.Hour},
+		{func(b bool) (string, int, time.Duration) { r := VerifyConfirmRule(b); return r.Name, r.Limit, r.Window }, "verify-confirm-ip", 10, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := VerifyResendRule(b); return r.Name, r.Limit, r.Window }, "resend-ip", 3, time.Hour},
 	}
 	for _, tt := range tests {
