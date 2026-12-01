@@ -1,0 +1,17 @@
+// Package domain holds the pure rules for password and token handling.
+package domain
+
+import "errors"
+
+var (
+	// ErrWeakPassword means the password breaks the length policy.
+	ErrWeakPassword = errors.New("password does not meet policy")
+	// ErrTokenInvalid means no token matches the presented value.
+	ErrTokenInvalid = errors.New("token invalid")
+	// ErrTokenExpired means the token is past its expiry.
+	ErrTokenExpired = errors.New("token expired")
+	// ErrTokenUsed means the token was already consumed.
+	ErrTokenUsed = errors.New("token already used")
+	// ErrInvalidCredentials is the single answer for unknown email and wrong password.
+	ErrInvalidCredentials = errors.New("invalid credentials")
+)
