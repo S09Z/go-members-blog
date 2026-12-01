@@ -44,7 +44,10 @@ English).
 - [x] Plan 1 — Foundation: Tasks 1–6 built and tested locally; Task 7 files written
       (CI, deploy workflow, ADRs, ASVS tracker) but **not yet run on GitHub/Vercel**
       (needs the owner steps below)
-- [ ] Plans 2–7: not yet written (written one at a time, after the previous ships)
+- [x] Plan 2 — Email + password auth: plan written
+      (`docs/superpowers/plans/2026-12-01-02-email-password-auth.md`), **awaiting owner
+      approval and execution-method choice; implementation not started**
+- [ ] Plans 3–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the
 auth and billing plans (2–4).
