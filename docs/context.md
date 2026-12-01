@@ -80,8 +80,9 @@ auth and billing plans (2–4).
   - Cookie lifetime: the session row slides, but the cookie Max-Age is fixed at
     sign-in. Decide: refresh the cookie in the session middleware, or change the
     spec wording (spec says "sliding").
-  - `GET /verify` consumes the single-use token; email link scanners can burn it.
-    Decide: keep it, or add a GET page with a POST confirm.
+  - Decided 2026-12-01: `GET /verify` only shows a confirm page; `POST /verify`
+    uses the token. Still possible: someone who presses the button for an account
+    they did not create activates it with its creator's password.
   - SMTP mail driver is accepted when `APP_ENV=production`; decide whether to
     reject it.
   - Deferred minors are listed in

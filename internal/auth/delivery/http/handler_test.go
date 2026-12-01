@@ -220,7 +220,7 @@ func TestSignOut_DeletesSessionAndClearsCookie(t *testing.T) {
 }
 
 func TestRateLimited_NoServiceCall(t *testing.T) {
-	for _, path := range []string{"/signin", "/signup", "/reset", "/reset/confirm"} {
+	for _, path := range []string{"/signin", "/signup", "/verify", "/reset", "/reset/confirm"} {
 		e := newEnv(t, false)
 		rec := e.post(path, url.Values{"email": {"a@example.com"}, "password": {"a long enough password"}, "token": {"t"}})
 		if rec.Code != http.StatusTooManyRequests || len(e.svc.calls) != 0 {
@@ -237,14 +237,44 @@ func TestSignIn_OversizeBodyRejected(t *testing.T) {
 	}
 }
 
-func TestVerify(t *testing.T) {
+// Mail scanners and link previews fetch links, so a GET must not use the token.
+func TestVerify_GetShowsConfirmFormWithoutConsuming(t *testing.T) {
 	e := newEnv(t, true)
-	if rec := e.get("/verify?token=abc"); rec.Code != http.StatusOK || e.svc.calls[0] != "verify:abc" {
+	rec := e.get("/verify?token=abc")
+	if rec.Code != http.StatusOK || len(e.svc.calls) != 0 {
+		t.Fatalf("status %d calls %v, want 200 and no service call", rec.Code, e.svc.calls)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`method="post" action="/verify"`, `name="token" value="abc"`, "If you did not create this account",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("confirm page lacks %q", want)
+		}
+	}
+}
+
+func TestVerify_PostConsumesToken(t *testing.T) {
+	e := newEnv(t, true)
+	rec := e.post("/verify", url.Values{"token": {"abc"}})
+	if rec.Code != http.StatusOK || len(e.svc.calls) != 1 || e.svc.calls[0] != "verify:abc" {
 		t.Fatalf("ok path: %d %v", rec.Code, e.svc.calls)
 	}
+	if !strings.Contains(rec.Body.String(), "Email verified") {
+		t.Fatal("missing success page")
+	}
 	e.svc.verifyErr = authdomain.ErrTokenInvalid
-	if rec := e.get("/verify?token=abc"); rec.Code != http.StatusBadRequest {
+	if rec := e.post("/verify", url.Values{"token": {"abc"}}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid token: %d", rec.Code)
+	}
+}
+
+// The token must come from the form body, never from the URL of a POST.
+func TestVerify_PostIgnoresQueryToken(t *testing.T) {
+	e := newEnv(t, true)
+	e.post("/verify?token=abc", url.Values{})
+	if len(e.svc.calls) != 1 || e.svc.calls[0] != "verify:" {
+		t.Fatalf("calls = %v, want an empty token", e.svc.calls)
 	}
 }
 

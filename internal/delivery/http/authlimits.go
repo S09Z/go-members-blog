@@ -53,6 +53,11 @@ func ResetConfirmRule(trustProxy bool) middleware.Rule {
 	return ipRule("reset-confirm-ip", 10, time.Hour, trustProxy)
 }
 
+// VerifyConfirmRule limits email confirmations to 10 per hour per client IP.
+func VerifyConfirmRule(trustProxy bool) middleware.Rule {
+	return ipRule("verify-confirm-ip", 10, time.Hour, trustProxy)
+}
+
 // VerifyResendRule limits verification resends to 3 per hour per client IP.
 func VerifyResendRule(trustProxy bool) middleware.Rule {
 	return ipRule("resend-ip", 3, time.Hour, trustProxy)

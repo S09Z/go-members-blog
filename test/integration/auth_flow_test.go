@@ -157,8 +157,16 @@ func TestAuthFlow_SignUpVerifySignInResetSignOut(t *testing.T) {
 		url.Values{"email": {email}, "password": {oldPassword}}), http.StatusOK)
 	verifyLink := lastLink(t, mailer, email, "Verify your email")
 
-	// Verify.
-	wantStatus(t, "verify", do(h, http.MethodGet, verifyLink, "", nil), http.StatusOK)
+	// Opening the link, even twice, does not use it up; confirming does, once.
+	vu, err := url.Parse(verifyLink)
+	if err != nil || vu.Path != "/verify" || vu.Query().Get("token") == "" {
+		t.Fatalf("verification link is not a /verify link with a token: %q", verifyLink)
+	}
+	confirm := url.Values{"token": {vu.Query().Get("token")}}
+	wantStatus(t, "verify page", do(h, http.MethodGet, verifyLink, "", nil), http.StatusOK)
+	wantStatus(t, "verify page again", do(h, http.MethodGet, verifyLink, "", nil), http.StatusOK)
+	wantStatus(t, "confirm email", do(h, http.MethodPost, "/verify", "", confirm), http.StatusOK)
+	wantStatus(t, "reused verify link", do(h, http.MethodPost, "/verify", "", confirm), http.StatusBadRequest)
 
 	// Sign in; the account page is now reachable.
 	rec := do(h, http.MethodPost, "/signin", "", url.Values{"email": {email}, "password": {oldPassword}})

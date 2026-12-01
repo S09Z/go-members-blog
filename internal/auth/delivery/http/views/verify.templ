@@ -1,0 +1,22 @@
+package authviews
+
+import (
+	sharedviews "github.com/s09z/go-members-blog/internal/delivery/http/views"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+)
+
+// VerifyConfirm renders the button that confirms an email address. Only its
+// POST uses the token, so mail scanners that fetch the link change nothing.
+templ VerifyConfirm(f FormData, viewer *memberdomain.Member) {
+	@sharedviews.Layout("Confirm your email", viewer) {
+		<h1 class="text-3xl font-semibold">Confirm your email</h1>
+		<p class="mt-4">
+			If you did not create this account, close this page and do not confirm:
+			confirming would activate an account someone else set up with your address.
+		</p>
+		<form method="post" action="/verify" class="mt-6 space-y-4">
+			<input type="hidden" name="token" value={ f.Token }/>
+			<button type="submit" class="underline">Confirm email</button>
+		</form>
+	}
+}
