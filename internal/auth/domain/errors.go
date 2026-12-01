@@ -17,3 +17,6 @@ var (
 	// ErrInvalidCredentials is the single answer for unknown email and wrong password.
 	ErrInvalidCredentials = errors.New("invalid credentials")
 )
+
+// ErrBreachedPassword means the password appears in a known breach corpus.
+var ErrBreachedPassword = errors.New("password found in a data breach")
