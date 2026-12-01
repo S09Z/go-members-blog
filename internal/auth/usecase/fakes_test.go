@@ -36,11 +36,19 @@ type fakeClock struct{ t time.Time }
 func (c *fakeClock) Now() time.Time { return c.t }
 
 // fakeHasher is reversible on purpose: "h:"+password. Verify calls are counted.
-type fakeHasher struct{ verifies int }
+type fakeHasher struct {
+	verifies int
+	// onVerify stands for what other requests committed while this one was
+	// checking the password.
+	onVerify func()
+}
 
 func (*fakeHasher) Hash(p string) (string, error) { return "h:" + p, nil }
 func (h *fakeHasher) Verify(p, enc string) (bool, error) {
 	h.verifies++
+	if h.onVerify != nil {
+		h.onVerify()
+	}
 	return enc == "h:"+p, nil
 }
 

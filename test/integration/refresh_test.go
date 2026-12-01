@@ -2,7 +2,9 @@ package integration
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -42,14 +44,24 @@ func (c *stepClock) advance(d time.Duration) {
 
 // quickHasher skips argon2 so that a password reset reaches its transaction
 // while a renewal is still running.
-type quickHasher struct{}
+type quickHasher struct {
+	// afterVerify runs between a password check and what follows it.
+	afterVerify func()
+}
 
-func (quickHasher) Hash(p string) (string, error)      { return "h:" + p, nil }
-func (quickHasher) Verify(p, enc string) (bool, error) { return enc == "h:"+p, nil }
+func (*quickHasher) Hash(p string) (string, error) { return "h:" + p, nil }
+
+func (h *quickHasher) Verify(p, enc string) (bool, error) {
+	if h.afterVerify != nil {
+		h.afterVerify()
+	}
+	return enc == "h:"+p, nil
+}
 
 const (
 	memberEmail    = "reader@example.com"
 	memberPassword = "correct horse battery staple"
+	newPassword    = "another long passphrase 42"
 )
 
 // refreshEnv is the application with one signed-up member.
@@ -57,13 +69,14 @@ type refreshEnv struct {
 	app
 	clock  *stepClock
 	mailer *mail.Fake
+	hasher *quickHasher
 	member string
 }
 
 func newRefreshEnv(t *testing.T) refreshEnv {
 	t.Helper()
-	clk, mailer := newStepClock(), &mail.Fake{}
-	e := refreshEnv{app: newApp(t, mailer, clk, quickHasher{}), clock: clk, mailer: mailer}
+	clk, mailer, hasher := newStepClock(), &mail.Fake{}, &quickHasher{}
+	e := refreshEnv{app: newApp(t, mailer, clk, hasher), clock: clk, mailer: mailer, hasher: hasher}
 	if err := e.auth.SignUp(context.Background(), memberEmail, memberPassword); err != nil {
 		t.Fatalf("sign up: %v", err)
 	}
@@ -264,9 +277,153 @@ func TestRefresh_ConcurrentRenewalsMakeOneRefreshToken(t *testing.T) {
 	}
 }
 
+// prepareReset requests a password reset and returns the step that confirms it.
+func (e refreshEnv) prepareReset(t *testing.T) func(context.Context) error {
+	t.Helper()
+	if err := e.auth.RequestReset(context.Background(), memberEmail); err != nil {
+		t.Fatalf("request reset: %v", err)
+	}
+	link, err := url.Parse(lastLink(t, e.mailer, memberEmail, "Reset your password"))
+	if err != nil {
+		t.Fatalf("parse reset link: %v", err)
+	}
+	token := link.Query().Get("token")
+	return func(ctx context.Context) error { return e.auth.ConfirmReset(ctx, token, newPassword) }
+}
+
+// wantNoSignIn checks that a sign-in was refused and nothing is signed in.
+func (e refreshEnv) wantNoSignIn(t *testing.T, tok authusecase.Tokens, err error) {
+	t.Helper()
+	if !errors.Is(err, authdomain.ErrInvalidCredentials) || tok != (authusecase.Tokens{}) {
+		t.Errorf("sign-in: got tokens: %t, err = %v; want ErrInvalidCredentials", tok != (authusecase.Tokens{}), err)
+	}
+	var sessions, refresh int
+	err = e.pool.QueryRow(context.Background(),
+		`SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM refresh_tokens)`).Scan(&sessions, &refresh)
+	if err != nil || sessions != 0 || refresh != 0 {
+		t.Errorf("%d sessions and %d refresh tokens survived the reset, %v", sessions, refresh, err)
+	}
+}
+
+// The reset commits after the old password was checked and before the sign-in
+// stores anything.
+func TestSignIn_ResetCommittedAfterVerificationLeavesNothing(t *testing.T) {
+	e := newRefreshEnv(t)
+	ctx := context.Background()
+	reset := e.prepareReset(t)
+	resets := 0
+	e.hasher.afterVerify = func() {
+		resets++
+		if err := reset(ctx); err != nil {
+			t.Errorf("reset: %v", err)
+		}
+	}
+
+	tok, err := e.auth.SignIn(ctx, memberEmail, memberPassword)
+
+	if resets != 1 {
+		t.Fatalf("resets = %d, want 1 during the sign-in", resets)
+	}
+	e.wantNoSignIn(t, tok, err)
+	e.hasher.afterVerify = nil
+	if _, err := e.auth.SignIn(ctx, memberEmail, newPassword); err != nil {
+		t.Fatalf("sign in with the new password: %v", err)
+	}
+}
+
+// The reset has deleted the member's tokens but not yet committed, so the old
+// password still reads as right. The sign-in must wait for it. A trigger holds
+// the reset at that point until the test lets go of an advisory lock.
+func TestSignIn_WaitsForResetInProgress(t *testing.T) {
+	e := newRefreshEnv(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	reset := e.prepareReset(t)
+
+	// Advisory locks are shared by the whole database, so the key is random.
+	id := uuid.New()
+	key := int64(binary.BigEndian.Uint64(id[:8])) //nolint:gosec // any 64 bits make a key
+	_, err := e.pool.Exec(ctx, fmt.Sprintf(`
+		CREATE FUNCTION hold_reset() RETURNS trigger LANGUAGE plpgsql AS
+			$$ BEGIN PERFORM pg_advisory_xact_lock(%d); RETURN NULL; END $$;
+		CREATE TRIGGER hold_reset AFTER DELETE ON refresh_tokens
+			FOR EACH STATEMENT EXECUTE FUNCTION hold_reset()`, key))
+	if err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	holder, err := e.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer holder.Release()
+	var holderPID int
+	err = holder.QueryRow(ctx, `SELECT pg_backend_pid() FROM pg_advisory_lock($1)`, key).Scan(&holderPID)
+	if err != nil {
+		t.Fatalf("take advisory lock: %v", err)
+	}
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			if _, err := holder.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, key); err != nil {
+				t.Errorf("release advisory lock: %v", err)
+			}
+		})
+	}
+	defer release()
+
+	// blockedBy waits until some backend waits for pid, and returns that
+	// backend. It returns 0 when done is closed first.
+	blockedBy := func(pid int, done <-chan struct{}) int {
+		t.Helper()
+		for {
+			var waiting int
+			err := holder.QueryRow(ctx, `SELECT COALESCE(
+				(SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1), 0)`, pid).Scan(&waiting)
+			if err != nil {
+				t.Fatalf("look for a waiting backend: %v", err)
+			}
+			if waiting != 0 {
+				return waiting
+			}
+			select {
+			case <-done:
+				return 0
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+
+	var resetErr, signInErr error
+	var tok authusecase.Tokens
+	resetDone, signInDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(resetDone)
+		resetErr = reset(ctx)
+	}()
+	resetPID := blockedBy(holderPID, resetDone)
+	if resetPID == 0 {
+		t.Fatalf("the reset finished without being held: %v", resetErr)
+	}
+	go func() {
+		defer close(signInDone)
+		tok, signInErr = e.auth.SignIn(ctx, memberEmail, memberPassword)
+	}()
+	waited := blockedBy(resetPID, signInDone) != 0
+	release()
+	<-resetDone
+	<-signInDone
+
+	if resetErr != nil {
+		t.Fatalf("reset: %v", resetErr)
+	}
+	if !waited {
+		t.Error("the sign-in did not wait for the reset")
+	}
+	e.wantNoSignIn(t, tok, signInErr)
+}
+
 // A renewal that overlaps a revocation must not leave a row behind it.
 func TestRefresh_RenewalRacingRevocationLeavesNoRows(t *testing.T) {
-	const newPassword = "another long passphrase 42"
 	revocations := []struct {
 		name string
 		// prepare returns the revocation to race against the renewal of the
@@ -289,15 +446,8 @@ func TestRefresh_RenewalRacingRevocationLeavesNoRows(t *testing.T) {
 			return func() error { return e.auth.SignOut(context.Background(), "", used) }
 		}},
 		{"password reset", func(t *testing.T, e refreshEnv, _, _ string) func() error {
-			if err := e.auth.RequestReset(context.Background(), memberEmail); err != nil {
-				t.Fatalf("request reset: %v", err)
-			}
-			link, err := url.Parse(lastLink(t, e.mailer, memberEmail, "Reset your password"))
-			if err != nil {
-				t.Fatalf("parse reset link: %v", err)
-			}
-			token := link.Query().Get("token")
-			return func() error { return e.auth.ConfirmReset(context.Background(), token, newPassword) }
+			reset := e.prepareReset(t)
+			return func() error { return reset(context.Background()) }
 		}},
 	}
 	for _, rv := range revocations {

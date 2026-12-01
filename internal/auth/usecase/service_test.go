@@ -245,6 +245,51 @@ func TestSignIn_RotatesSessionToken(t *testing.T) {
 	}
 }
 
+// A password that was right when it was checked signs nobody in once a reset
+// has replaced it.
+func TestSignIn_PasswordChangedMeanwhileCreatesNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		when func(e *env, change func())
+	}{
+		{"during the verification", func(e *env, change func()) { e.hasher.onVerify = change }},
+		{"while waiting for the lock", func(e *env, change func()) { e.members.onLock = change }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			ctx := context.Background()
+			e.signUpVerified(t, "a@x.com")
+			m, err := e.members.ByEmail(ctx, "a@x.com")
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := false
+			tt.when(e, func() {
+				changed = true
+				if err := e.members.SetPasswordHash(ctx, uuid.MustParse(m.ID), "h:another good password"); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			tok, err := e.svc.SignIn(ctx, "a@x.com", goodPassword)
+
+			if !changed {
+				t.Fatal("the password was never changed: the interleaving did not happen")
+			}
+			if !errors.Is(err, authdomain.ErrInvalidCredentials) || tok != (Tokens{}) {
+				t.Fatalf("got tokens: %t, err = %v; want ErrInvalidCredentials", tok != (Tokens{}), err)
+			}
+			if len(e.sessions.rows) != 0 || len(e.refresh.rows) != 0 {
+				t.Fatalf("sessions = %d, refresh tokens = %d, want none", len(e.sessions.rows), len(e.refresh.rows))
+			}
+			if e.hasher.verifies != 1 {
+				t.Fatalf("verifies = %d, want exactly 1", e.hasher.verifies)
+			}
+		})
+	}
+}
+
 func TestSignOut(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -312,6 +357,12 @@ func TestResetPassword_RevokesOtherSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.members.onLock = nil
+	if e.tx.calls != 1 || e.tokens.ops[0] != "MarkUsed(tx)" ||
+		strings.Join(e.members.ops, ",") != "Lock(tx),SetPasswordHash(tx)" ||
+		e.sessions.ops[0] != "DeleteAllForMember(tx)" || e.refresh.ops[0] != "DeleteAllForMember(tx)" {
+		t.Fatalf("every reset write must run in one locked tx: calls=%d %v %v %v %v",
+			e.tx.calls, e.tokens.ops, e.members.ops, e.sessions.ops, e.refresh.ops)
+	}
 	if _, err := e.svc.Authenticate(ctx, tok.Session); !errors.Is(err, authdomain.ErrSessionNotFound) {
 		t.Fatalf("old session err = %v, want ErrSessionNotFound", err)
 	}
@@ -320,13 +371,6 @@ func TestResetPassword_RevokesOtherSessions(t *testing.T) {
 	}
 	if _, err := e.svc.SignIn(ctx, "a@x.com", "another good password"); err != nil {
 		t.Fatalf("new password should work: %v", err)
-	}
-	// The two sign-ins above each took one more transaction.
-	if e.tx.calls != 2 || e.tokens.ops[0] != "MarkUsed(tx)" ||
-		strings.Join(e.members.ops, ",") != "Lock(tx),SetPasswordHash(tx)" ||
-		e.sessions.ops[0] != "DeleteAllForMember(tx)" || e.refresh.ops[0] != "DeleteAllForMember(tx)" {
-		t.Fatalf("every reset write must run in one locked tx: calls=%d %v %v %v %v",
-			e.tx.calls, e.tokens.ops, e.members.ops, e.sessions.ops, e.refresh.ops)
 	}
 }
 

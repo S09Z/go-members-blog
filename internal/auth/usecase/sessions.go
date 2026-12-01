@@ -135,8 +135,9 @@ func (s *Service) familyOf(ctx context.Context, sessionHash, refreshHash []byte)
 }
 
 // withMemberLock runs fn in a transaction that holds the member's lock.
-// Renewal, revocation, sign-out and password reset all use it, so none of them
-// can add a token that another one, running at the same time, fails to delete.
+// Password sign-in, renewal, revocation, sign-out and password reset all use
+// it, so none of them can add a token that another one, running at the same
+// time, fails to delete.
 func (s *Service) withMemberLock(ctx context.Context, memberID uuid.UUID, fn func(ctx context.Context) error) error {
 	return s.tx.WithinTx(ctx, func(ctx context.Context) error {
 		if err := s.members.Lock(ctx, memberID); err != nil {

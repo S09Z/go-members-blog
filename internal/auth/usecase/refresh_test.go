@@ -102,9 +102,12 @@ func TestSession_ExpiresAfter15Minutes(t *testing.T) {
 func TestSignIn_StoresANewFamilyInOneTransaction(t *testing.T) {
 	e := newEnv(t)
 	e.signUpVerified(t, "a@x.com")
-	e.tx.calls = 0
+	e.tx.calls, e.members.ops = 0, nil
 	tok := e.signIn(t, "a@x.com")
 
+	if len(e.members.ops) != 1 || e.members.ops[0] != "Lock(tx)" {
+		t.Fatalf("members %v, want the member locked in the transaction", e.members.ops)
+	}
 	if e.tx.calls != 1 || len(e.sessions.ops) != 1 || e.sessions.ops[0] != "Create(tx)" ||
 		len(e.refresh.ops) != 1 || e.refresh.ops[0] != "Create(tx)" {
 		t.Fatalf("tx calls = %d, sessions %v, refresh %v; want both created in one", e.tx.calls, e.sessions.ops, e.refresh.ops)
