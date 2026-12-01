@@ -19,7 +19,7 @@ they wrote each step, and the blog actually works end to end locally.
 
 ## Goals
 
-- Sign in with GitHub (OAuth 2.0 authorization-code flow, written by hand).
+- Sign in with GitHub or Google (OAuth 2.0 authorization-code flow, written by hand).
 - Sign up / sign in with email + password, with email verification and
   password reset.
 - One account per person: GitHub and email/password link to the same member
@@ -271,6 +271,7 @@ sends a `nonce` and checks it in the ID token.
 | Email | Mailpit | **Resend** (needs a sending domain with SPF, DKIM, DMARC) |
 | Stripe | test mode + Stripe CLI | test mode on Preview; test mode on Production until the owner switches to live |
 | GitHub OAuth | OAuth App for `blog.localhost` | separate OAuth App for the production domain |
+| Google OAuth | OAuth client for `blog.localhost` | separate OAuth client for the production domain |
 | Secrets | `.env` (git-ignored) | Vercel environment variables, split Preview / Production |
 
 - **Migrations:** run with goose from a GitHub Actions job on merge to

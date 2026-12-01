@@ -10,7 +10,7 @@ owner's real goal is to **learn, by writing them by hand**:
 
 1. a member subscription system (sign-up, one paid tier, payment status via
    webhooks, content gating), and
-2. social sign-in with OAuth (GitHub), alongside email + password.
+2. social sign-in with OAuth (GitHub and Google), alongside email + password.
 
 Success = the owner can explain and debug every step of both flows because
 they wrote them, and the blog works end to end locally and on Vercel.
@@ -33,7 +33,7 @@ English).
 | Subscription | Free + one monthly Paid plan, Stripe **test mode**. Access granted only by verified webhooks |
 | Content | Markdown posts, `access: public | members | paid`, embedded with `go:embed`. Gated pages show the excerpt only |
 | Newsletter | Members only, opt-in from account page, PDPA consent recorded, sent by a GitHub Actions job |
-| Proxy / deploy | Caddy locally (`https://blog.localhost`); Vercel in production (Go preset), Resend for mail; migrations via GitHub Actions before deploy; GitHub sign-in disabled on Preview |
+| Proxy / deploy | Caddy locally (`https://blog.localhost`); Vercel in production (Go preset), Resend for mail; migrations via GitHub Actions before deploy; GitHub and Google sign-in disabled on Preview |
 | Standards | OWASP Top 10:2025, ASVS 5.0 (L2 auth/session/OAuth, L1 access/input), RFC 9700, NIST 800-63B, PDPA, PCI via Stripe Checkout only |
 | Process | GitHub Flow, CI, Dependabot, Conventional Commits, ADRs |
 
