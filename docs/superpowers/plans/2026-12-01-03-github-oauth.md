@@ -24,7 +24,7 @@
 - Never log the access token, the code, the client secret or the state value.
 - Google: scope `openid email`; only `email_verified = true` links or creates an account.
 - Both providers: link by email only to a member whose own email is verified (`email_verified_at` set). Spec: unverified members are not linked to OAuth accounts.
-- Refresh token: 32-byte `crypto/rand` value, SHA-256 hash stored with `family_id`, 30-day expiry, cookie `refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/`). The session middleware renews with it (no refresh endpoint). Each use rotates it; reuse within 10 seconds of first use issues a session only; later reuse revokes the family.
+- Refresh token: 32-byte `crypto/rand` value, SHA-256 hash stored with `family_id`, 30-day expiry, cookie `refresh` (later renamed `__Host-refresh`) (`HttpOnly; Secure; SameSite=Lax; Path=/`). The session middleware renews with it (no refresh endpoint). Each use rotates it; reuse within 10 seconds of first use issues a session only; later reuse revokes the family.
 - Session token lifetime is 15 minutes (replaces the Plan 2 30-day sliding session; Task 8 changes Plan 2 code).
 
 ## Review Focus
@@ -188,7 +188,7 @@ Verification: `git log -1 --stat` lists this file only.
 **Interfaces:**
 - Produces: `Tokens{Session, Refresh string}`, returned by every sign-in.
 - Produces: `Refresh(ctx, rawRefresh string) (Renewal, error)` with `Renewal{Member member.Member; Tokens Tokens}`; `Tokens.Refresh` is empty for a grace-period renewal. An unknown, expired or reused token returns `authdomain.ErrSessionNotFound`.
-- Cookies: `session` Max-Age 15 minutes; `refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/`) Max-Age 30 days. No refresh route.
+- Cookies (later renamed `__Host-session` and `__Host-refresh`): `session` Max-Age 15 minutes; `refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/`) Max-Age 30 days. No refresh route.
 
 - [ ] **Step 1: Failing tests** — `TestSession_ExpiresAfter15Minutes`, `TestRefresh_RotatesToken`, `TestRefresh_ReuseRevokesFamily` and `TestRefresh_ParallelUseWithinGrace` (Review Focus 6), `TestSessionMiddleware_RenewsExpiredSession`, `TestStatic_NeverRenews`, `TestSignOut_AfterSessionExpiryRevokesFamily`, `TestResetPassword_RevokesRefreshTokens`.
 - [ ] **Step 2: Run, see them fail.**

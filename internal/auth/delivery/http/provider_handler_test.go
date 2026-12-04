@@ -18,6 +18,7 @@ import (
 	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
 	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
+	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
 	"github.com/s09z/go-members-blog/internal/infrastructure/github"
 	"github.com/s09z/go-members-blog/internal/infrastructure/oauth"
 	member "github.com/s09z/go-members-blog/internal/member/domain"
@@ -226,7 +227,7 @@ func TestCallback_SetsSessionCookie(t *testing.T) {
 	query := url.Values{"state": {testState}, "code": {testCode}}
 	// A session cookie the browser already holds must not survive sign-in.
 	rec := e.callback(query, stateCookie(testState+"."+testVerifier),
-		&http.Cookie{Name: "session", Value: "planted-token"})
+		&http.Cookie{Name: middleware.SessionCookie, Value: "planted-token"})
 
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 		t.Fatalf("got %d to %q, want 303 to /", rec.Code, rec.Header().Get("Location"))
@@ -236,13 +237,13 @@ func TestCallback_SetsSessionCookie(t *testing.T) {
 	}
 	assertStateCleared(t, cookieNamed(t, rec, "oauth_github"))
 
-	c := cookieNamed(t, rec, "session")
+	c := cookieNamed(t, rec, middleware.SessionCookie)
 	maxAge := int(usecase.SessionTTL / time.Second)
 	if c.Value != "session-token-1" || c.Path != "/" || c.MaxAge != maxAge || c.Domain != "" ||
 		!c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("session cookie = %+v, want the new token, HttpOnly Secure Lax Path=/ MaxAge=%d", c, maxAge)
 	}
-	rc := cookieNamed(t, rec, "refresh")
+	rc := cookieNamed(t, rec, middleware.RefreshCookie)
 	maxAge = int(usecase.RefreshTTL / time.Second)
 	if rc.Value != "refresh-token-1" || rc.Path != "/" || rc.MaxAge != maxAge || rc.Domain != "" ||
 		!rc.HttpOnly || !rc.Secure || rc.SameSite != http.SameSiteLaxMode {

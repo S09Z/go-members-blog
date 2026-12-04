@@ -15,6 +15,7 @@ import (
 	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
 	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
+	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
 )
 
 type fakeService struct {
@@ -129,8 +130,8 @@ func TestSignIn_SetsHardenedCookie(t *testing.T) {
 		name, value string
 		maxAge      int
 	}{
-		{"session", "raw-session-token", 15 * 60},
-		{"refresh", "raw-refresh-token", 30 * 24 * 60 * 60},
+		{"__Host-session", "raw-session-token", 15 * 60},
+		{"__Host-refresh", "raw-refresh-token", 30 * 24 * 60 * 60},
 	} {
 		c := cookieNamed(t, rec, want.name)
 		if c.Value != want.value || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode ||
@@ -217,8 +218,8 @@ func TestSignUp_EmptyFieldsNeverReachService(t *testing.T) {
 }
 
 func TestSignOut_DeletesSessionAndClearsCookie(t *testing.T) {
-	session := &http.Cookie{Name: "session", Value: "tok"}
-	refresh := &http.Cookie{Name: "refresh", Value: "ref"}
+	session := &http.Cookie{Name: middleware.SessionCookie, Value: "tok"}
+	refresh := &http.Cookie{Name: middleware.RefreshCookie, Value: "ref"}
 	tests := []struct {
 		name    string
 		cookies []*http.Cookie
@@ -243,7 +244,7 @@ func TestSignOut_DeletesSessionAndClearsCookie(t *testing.T) {
 			if n := len(rec.Result().Cookies()); n != 2 {
 				t.Fatalf("got %d cookies, want both cleared", n)
 			}
-			for _, name := range []string{"session", "refresh"} {
+			for _, name := range []string{"__Host-session", "__Host-refresh"} {
 				c := cookieNamed(t, rec, name)
 				if c.Value != "" || c.MaxAge >= 0 || !c.HttpOnly || !c.Secure ||
 					c.SameSite != http.SameSiteLaxMode || c.Path != "/" {

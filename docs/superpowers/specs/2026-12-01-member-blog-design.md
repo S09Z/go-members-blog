@@ -154,12 +154,12 @@ they wrote each step, and the blog actually works end to end locally.
 
 ### Sessions
 - Random 32-byte session token in an `HttpOnly`, `Secure`, `SameSite=Lax`
-  cookie (HTTPS works locally through Caddy, so `Secure` is always on). The DB stores only a SHA-256 hash of the token.
+  cookie named `__Host-session` (HTTPS works locally through Caddy, so `Secure` is always on). The DB stores only a SHA-256 hash of the token.
 - Session middleware loads the member on each request into the request
   context. The session token expires after **15 minutes** of life. It is
   renewed with a refresh token, not by sliding.
 - **Refresh token:** random 32-byte token in an `HttpOnly`, `Secure`,
-  `SameSite=Lax` cookie named `refresh` with `Path=/`. The DB stores its
+  `SameSite=Lax` cookie named `__Host-refresh` with `Path=/`. The DB stores its
   SHA-256 hash with a 30-day expiry and a `family_id` (one per sign-in).
 - **Renewal:** there is no refresh endpoint. When a request has no live session
   but carries a refresh token, the session middleware renews it and serves the

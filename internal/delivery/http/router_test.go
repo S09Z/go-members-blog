@@ -140,8 +140,8 @@ func TestStatic_NeverRenews(t *testing.T) {
 	})
 	serve := func(method, path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, nil)
-		r.AddCookie(&http.Cookie{Name: "session", Value: "stale"})
-		r.AddCookie(&http.Cookie{Name: "refresh", Value: "r1"})
+		r.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: "stale"})
+		r.AddCookie(&http.Cookie{Name: middleware.RefreshCookie, Value: "r1"})
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		return rec

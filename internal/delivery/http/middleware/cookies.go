@@ -8,10 +8,12 @@ import (
 )
 
 // The sign-in cookies. The middleware and the handlers set and clear them only
-// through this file, so their attributes cannot drift apart.
+// through this file, so their attributes cannot drift apart. The __Host- prefix
+// makes a browser refuse the cookie unless it is Secure, has Path=/ and has no
+// Domain, so no other host or path can plant one.
 const (
-	SessionCookie = "session"
-	RefreshCookie = "refresh"
+	SessionCookie = "__Host-session"
+	RefreshCookie = "__Host-refresh"
 )
 
 // SetAuthCookies sets the session cookie, and the refresh cookie when there is

@@ -63,8 +63,12 @@ func serve(t *testing.T, a *fakeAuth, cookies ...*http.Cookie) (*httptest.Respon
 	return rec, seen
 }
 
-func sessionCookie(v string) *http.Cookie { return &http.Cookie{Name: "session", Value: v} }
-func refreshCookie(v string) *http.Cookie { return &http.Cookie{Name: "refresh", Value: v} }
+func sessionCookie(v string) *http.Cookie {
+	return &http.Cookie{Name: middleware.SessionCookie, Value: v}
+}
+func refreshCookie(v string) *http.Cookie {
+	return &http.Cookie{Name: middleware.RefreshCookie, Value: v}
+}
 
 const (
 	sessionMaxAge = 15 * 60
@@ -125,7 +129,7 @@ func TestSession_InvalidCookieIsCleared(t *testing.T) {
 	if seen != nil || rec.Code != http.StatusOK || len(a.refreshed) != 0 {
 		t.Fatalf("want anonymous 200, got seen=%v code=%d", seen, rec.Code)
 	}
-	wantCookies(t, rec, cookies{"session": {"", -1}})
+	wantCookies(t, rec, cookies{middleware.SessionCookie: {"", -1}})
 }
 
 func TestSessionMiddleware_RenewsExpiredSession(t *testing.T) {
@@ -149,8 +153,8 @@ func TestSessionMiddleware_RenewsExpiredSession(t *testing.T) {
 				t.Fatalf("authenticated %q, refreshed %d times", a.got, len(a.refreshed))
 			}
 			wantCookies(t, rec, cookies{
-				"session": {"new-session", sessionMaxAge},
-				"refresh": {"new-refresh", refreshMaxAge},
+				middleware.SessionCookie: {"new-session", sessionMaxAge},
+				middleware.RefreshCookie: {"new-refresh", refreshMaxAge},
 			})
 		})
 	}
@@ -163,7 +167,7 @@ func TestSessionMiddleware_GraceRenewalKeepsRefreshCookie(t *testing.T) {
 	if seen == nil || seen.ID != "m1" {
 		t.Fatalf("seen=%v, want the renewed member", seen)
 	}
-	wantCookies(t, rec, cookies{"session": {"new-session", sessionMaxAge}})
+	wantCookies(t, rec, cookies{middleware.SessionCookie: {"new-session", sessionMaxAge}})
 }
 
 func TestSessionMiddleware_FailedRenewalClearsBothCookies(t *testing.T) {
@@ -177,7 +181,7 @@ func TestSessionMiddleware_FailedRenewalClearsBothCookies(t *testing.T) {
 			if rec.Code != http.StatusOK || seen != nil {
 				t.Fatalf("code=%d seen=%v, want anonymous 200", rec.Code, seen)
 			}
-			wantCookies(t, rec, cookies{"session": {"", -1}, "refresh": {"", -1}})
+			wantCookies(t, rec, cookies{middleware.SessionCookie: {"", -1}, middleware.RefreshCookie: {"", -1}})
 		})
 	}
 }
