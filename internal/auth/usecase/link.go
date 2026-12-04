@@ -11,36 +11,33 @@ import (
 	member "github.com/s09z/go-members-blog/internal/member/domain"
 )
 
-// providerGitHub is the provider name stored in oauth_accounts.
-const providerGitHub = "github"
-
-// LinkGitHub returns the member a GitHub profile signs in as, linking or
+// LinkOAuth returns the member a provider profile signs in as, linking or
 // creating one when needed. All reads and writes share one transaction.
 //
-// An already linked GitHub account wins, whatever its email is now. Otherwise
-// only a verified primary email counts (else ErrOAuthNoVerifiedEmail), and an
+// An already linked provider account wins, whatever its email is now. Otherwise
+// only a verified email counts (else ErrOAuthNoVerifiedEmail), and an
 // existing member is linked only if they verified that address themselves (else
 // ErrOAuthEmailUnverified): the provider proves who owns the mailbox, not who
 // set that account's password.
-func (s *GitHubService) LinkGitHub(ctx context.Context, profile GitHubProfile) (member.Member, error) {
-	if profile.ProviderUserID == "" {
-		return member.Member{}, errors.New("link github account: empty provider user id")
+func (s *OAuthService) LinkOAuth(ctx context.Context, profile ProviderProfile) (member.Member, error) {
+	if profile.Provider == "" || profile.ProviderUserID == "" {
+		return member.Member{}, errors.New("link oauth account: empty provider or provider user id")
 	}
 	var linked member.Member
 	err := s.tx.WithinTx(ctx, func(ctx context.Context) error {
 		var err error
-		linked, err = s.linkGitHub(ctx, profile)
+		linked, err = s.linkOAuth(ctx, profile)
 		return err
 	})
 	if err != nil {
-		return member.Member{}, fmt.Errorf("link github account: %w", err)
+		return member.Member{}, fmt.Errorf("link oauth account: %w", err)
 	}
 	return linked, nil
 }
 
-// linkGitHub holds LinkGitHub's decisions; it must run inside a transaction.
-func (s *GitHubService) linkGitHub(ctx context.Context, profile GitHubProfile) (member.Member, error) {
-	id, err := s.accounts.MemberID(ctx, providerGitHub, profile.ProviderUserID)
+// linkOAuth holds LinkOAuth's decisions; it must run inside a transaction.
+func (s *OAuthService) linkOAuth(ctx context.Context, profile ProviderProfile) (member.Member, error) {
+	id, err := s.accounts.MemberID(ctx, profile.Provider, profile.ProviderUserID)
 	if err == nil {
 		m, err := s.members.ByID(ctx, id)
 		if err != nil {
@@ -52,10 +49,10 @@ func (s *GitHubService) linkGitHub(ctx context.Context, profile GitHubProfile) (
 		return member.Member{}, fmt.Errorf("look up oauth account: %w", err)
 	}
 
-	if !profile.PrimaryVerified || profile.PrimaryVerifiedEmail == "" {
+	if !profile.EmailVerified || profile.Email == "" {
 		return member.Member{}, authdomain.ErrOAuthNoVerifiedEmail
 	}
-	email, err := member.NormalizeEmail(profile.PrimaryVerifiedEmail)
+	email, err := member.NormalizeEmail(profile.Email)
 	if err != nil {
 		return member.Member{}, fmt.Errorf("normalize provider email: %w", err)
 	}
@@ -76,7 +73,7 @@ func (s *GitHubService) linkGitHub(ctx context.Context, profile GitHubProfile) (
 	if err != nil {
 		return member.Member{}, fmt.Errorf("parse member id: %w", err)
 	}
-	if err := s.accounts.Create(ctx, memberID, providerGitHub, profile.ProviderUserID); err != nil {
+	if err := s.accounts.Create(ctx, memberID, profile.Provider, profile.ProviderUserID); err != nil {
 		return member.Member{}, fmt.Errorf("create oauth account: %w", err)
 	}
 	return m, nil
@@ -84,7 +81,7 @@ func (s *GitHubService) linkGitHub(ctx context.Context, profile GitHubProfile) (
 
 // createVerifiedMember stores a password-less member whose email the provider
 // has verified.
-func (s *GitHubService) createVerifiedMember(ctx context.Context, email string) (member.Member, error) {
+func (s *OAuthService) createVerifiedMember(ctx context.Context, email string) (member.Member, error) {
 	id := uuid.New()
 	m := member.Member{ID: id.String(), Email: email, Tier: member.TierFree}
 	if err := s.members.Create(ctx, m); err != nil {

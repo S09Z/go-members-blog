@@ -1,6 +1,6 @@
-// Package github holds the hand-written GitHub OAuth adapter pieces: PKCE and
-// state primitives (RFC 7636, RFC 9700).
-package github
+// Package oauth holds the PKCE and state primitives (RFC 7636, RFC 9700) the
+// hand-written provider adapters share.
+package oauth
 
 import (
 	"crypto/rand"

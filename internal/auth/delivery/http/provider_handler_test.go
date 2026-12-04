@@ -19,6 +19,7 @@ import (
 	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
 	"github.com/s09z/go-members-blog/internal/infrastructure/github"
+	"github.com/s09z/go-members-blog/internal/infrastructure/oauth"
 	member "github.com/s09z/go-members-blog/internal/member/domain"
 	githubfake "github.com/s09z/go-members-blog/test/fakes/github"
 )
@@ -87,9 +88,9 @@ func newGitHubEnv(t *testing.T) githubEnv {
 	client.BaseURL, client.APIBaseURL = srv.URL, srv.URL
 	accounts, sessions := &linkedAccounts{}, &fakeSessionCreator{}
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := NewGitHubHandler(GitHubDeps{
+	h := NewProviderHandler(usecase.ProviderGitHub, ProviderDeps{
 		Provider: client,
-		Service:  usecase.NewGitHubService(client, linkedMembers{}, accounts, directTx{}, nil, sessions),
+		Service:  usecase.NewOAuthService(client, linkedMembers{}, accounts, directTx{}, nil, sessions),
 		Errors: httperr.New(l,
 			httperr.Mapping{Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest}),
 	})
@@ -124,9 +125,17 @@ func onlyCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 
 func assertHardened(t *testing.T, c *http.Cookie, maxAge int) {
 	t.Helper()
-	if c.Name != "oauth_github" || c.Path != "/auth/github" || c.MaxAge != maxAge ||
+	assertStateCookie(t, c, "github", maxAge)
+}
+
+// assertStateCookie checks the name, scope and attributes of a provider's state
+// cookie.
+func assertStateCookie(t *testing.T, c *http.Cookie, provider string, maxAge int) {
+	t.Helper()
+	name, path := "oauth_"+provider, "/auth/"+provider
+	if c.Name != name || c.Path != path || c.MaxAge != maxAge ||
 		!c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Domain != "" {
-		t.Fatalf("cookie = %+v, want oauth_github HttpOnly Secure Lax Path=/auth/github MaxAge=%d", c, maxAge)
+		t.Fatalf("cookie = %+v, want %s HttpOnly Secure Lax Path=%s MaxAge=%d", c, name, path, maxAge)
 	}
 }
 
@@ -337,7 +346,7 @@ func TestStart_SetsHardenedStateCookie(t *testing.T) {
 		"redirect_uri":          "https://blog.example/auth/github/callback",
 		"scope":                 "read:user user:email",
 		"state":                 state,
-		"code_challenge":        github.Challenge(verifier),
+		"code_challenge":        oauth.Challenge(verifier),
 		"code_challenge_method": "S256",
 	}
 	q := loc.Query()

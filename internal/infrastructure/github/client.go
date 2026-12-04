@@ -1,3 +1,4 @@
+// Package github is the hand-written GitHub OAuth adapter.
 package github
 
 import (
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/s09z/go-members-blog/internal/auth/usecase"
+	"github.com/s09z/go-members-blog/internal/infrastructure/oauth"
 )
 
 // Public GitHub endpoints; tests point the Client at a fake instead.
@@ -59,13 +61,13 @@ func NewClient(clientID, clientSecret, appBaseURL string) *Client {
 // Begin starts one sign-in attempt: fresh state and PKCE verifier, plus the
 // URL to send the browser to. The caller must keep both for the callback.
 func (c *Client) Begin() (authorizeURL, state, verifier string, err error) {
-	if state, err = NewState(); err != nil {
+	if state, err = oauth.NewState(); err != nil {
 		return "", "", "", fmt.Errorf("new oauth state: %w", err)
 	}
-	if verifier, err = NewVerifier(); err != nil {
+	if verifier, err = oauth.NewVerifier(); err != nil {
 		return "", "", "", fmt.Errorf("new pkce verifier: %w", err)
 	}
-	return c.AuthorizeURL(state, Challenge(verifier), c.redirectURI), state, verifier, nil
+	return c.AuthorizeURL(state, oauth.Challenge(verifier), c.redirectURI), state, verifier, nil
 }
 
 // AuthorizeURL builds the GitHub authorization URL with an S256 PKCE challenge.
@@ -83,16 +85,17 @@ func (c *Client) AuthorizeURL(state, challenge, redirectURI string) string {
 
 // Profile reads the user id and primary verified email behind accessToken. An
 // account without a verified primary email is not an error: the profile just
-// carries no email.
-func (c *Client) Profile(ctx context.Context, accessToken string) (usecase.GitHubProfile, error) {
+// carries no email. GitHub's token is not bound to the attempt, so the PKCE
+// verifier is unused.
+func (c *Client) Profile(ctx context.Context, accessToken, _ string) (usecase.ProviderProfile, error) {
 	var user struct {
 		ID int64 `json:"id"`
 	}
 	if err := c.apiGet(ctx, accessToken, "/user", &user); err != nil {
-		return usecase.GitHubProfile{}, fmt.Errorf("request github user: %w", err)
+		return usecase.ProviderProfile{}, fmt.Errorf("request github user: %w", err)
 	}
 	if user.ID <= 0 {
-		return usecase.GitHubProfile{}, errors.New("request github user: no user id in response")
+		return usecase.ProviderProfile{}, errors.New("request github user: no user id in response")
 	}
 	var emails []struct {
 		Email    string `json:"email"`
@@ -101,12 +104,12 @@ func (c *Client) Profile(ctx context.Context, accessToken string) (usecase.GitHu
 	}
 	// 100 is the largest page and far more addresses than an account holds.
 	if err := c.apiGet(ctx, accessToken, "/user/emails?per_page=100", &emails); err != nil {
-		return usecase.GitHubProfile{}, fmt.Errorf("request github emails: %w", err)
+		return usecase.ProviderProfile{}, fmt.Errorf("request github emails: %w", err)
 	}
-	p := usecase.GitHubProfile{ProviderUserID: strconv.FormatInt(user.ID, 10)}
+	p := usecase.ProviderProfile{Provider: usecase.ProviderGitHub, ProviderUserID: strconv.FormatInt(user.ID, 10)}
 	for _, e := range emails {
 		if e.Primary && e.Verified && e.Email != "" {
-			p.PrimaryVerifiedEmail, p.PrimaryVerified = e.Email, true
+			p.Email, p.EmailVerified = e.Email, true
 			break
 		}
 	}

@@ -14,7 +14,7 @@ import (
 	member "github.com/s09z/go-members-blog/internal/member/domain"
 )
 
-// linkMembers is fakeMembers that logs every call LinkGitHub may make, and
+// linkMembers is fakeMembers that logs every call LinkOAuth may make, and
 // whether it ran inside the transaction.
 type linkMembers struct {
 	*fakeMembers
@@ -51,7 +51,7 @@ func (f *linkMembers) SetPasswordHash(ctx context.Context, id uuid.UUID, hash st
 }
 
 type linkEnv struct {
-	svc      *GitHubService
+	svc      *OAuthService
 	members  *linkMembers
 	accounts *fakeOAuthAccounts
 	tx       *fakeTx
@@ -65,7 +65,7 @@ func newLinkEnv() *linkEnv {
 		tx:       &fakeTx{},
 		clock:    &fakeClock{t: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)},
 	}
-	e.svc = NewGitHubService(nil, e.members, e.accounts, e.tx, e.clock, nil)
+	e.svc = NewOAuthService(nil, e.members, e.accounts, e.tx, e.clock, nil)
 	return e
 }
 
@@ -106,20 +106,20 @@ func (e *linkEnv) assertUnchanged(t *testing.T, members map[string]member.Member
 	}
 }
 
-func verifiedProfile(email string) GitHubProfile {
-	return GitHubProfile{ProviderUserID: "12345", PrimaryVerifiedEmail: email, PrimaryVerified: true}
+func verifiedProfile(email string) ProviderProfile {
+	return ProviderProfile{Provider: ProviderGitHub, ProviderUserID: "12345", Email: email, EmailVerified: true}
 }
 
 func TestLink_IgnoresUnverifiedEmail(t *testing.T) {
 	const email = "reader@example.com"
 	tests := []struct {
 		name    string
-		profile GitHubProfile
+		profile ProviderProfile
 	}{
-		{"unverified, matches a member", GitHubProfile{ProviderUserID: "12345", PrimaryVerifiedEmail: email}},
-		{"unverified, matches nobody", GitHubProfile{ProviderUserID: "12345", PrimaryVerifiedEmail: "new@example.com"}},
-		{"marked verified but empty", GitHubProfile{ProviderUserID: "12345", PrimaryVerified: true}},
-		{"no email at all", GitHubProfile{ProviderUserID: "12345"}},
+		{"unverified, matches a member", ProviderProfile{Provider: ProviderGitHub, ProviderUserID: "12345", Email: email}},
+		{"unverified, matches nobody", ProviderProfile{Provider: ProviderGitHub, ProviderUserID: "12345", Email: "new@example.com"}},
+		{"marked verified but empty", ProviderProfile{Provider: ProviderGitHub, ProviderUserID: "12345", EmailVerified: true}},
+		{"no email at all", ProviderProfile{Provider: ProviderGitHub, ProviderUserID: "12345"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -127,7 +127,7 @@ func TestLink_IgnoresUnverifiedEmail(t *testing.T) {
 			e.seed(email, true)
 			before := maps.Clone(e.members.byID)
 
-			got, err := e.svc.LinkGitHub(context.Background(), tt.profile)
+			got, err := e.svc.LinkOAuth(context.Background(), tt.profile)
 			if !errors.Is(err, authdomain.ErrOAuthNoVerifiedEmail) || got != (member.Member{}) {
 				t.Fatalf("got %+v, %v; want no member and ErrOAuthNoVerifiedEmail", got, err)
 			}
@@ -142,9 +142,9 @@ func TestLink_VerifiedEmailLinksExistingMember(t *testing.T) {
 	existing := e.seed("reader@example.com", true)
 	before := maps.Clone(e.members.byID)
 
-	got, err := e.svc.LinkGitHub(context.Background(), verifiedProfile(" Reader@Example.COM "))
+	got, err := e.svc.LinkOAuth(context.Background(), verifiedProfile(" Reader@Example.COM "))
 	if err != nil {
-		t.Fatalf("LinkGitHub: %v", err)
+		t.Fatalf("LinkOAuth: %v", err)
 	}
 	if got != existing {
 		t.Fatalf("got %+v, want the existing member %+v", got, existing)
@@ -156,12 +156,12 @@ func TestLink_VerifiedEmailLinksExistingMember(t *testing.T) {
 func TestLink_FindsByProviderUserIDFirst(t *testing.T) {
 	tests := []struct {
 		name    string
-		profile GitHubProfile
+		profile ProviderProfile
 	}{
 		{"email changed to another member's", verifiedProfile("other@example.com")},
 		{"email changed to an unverified member's", verifiedProfile("pending@example.com")},
 		{"email changed to an unknown one", verifiedProfile("new@example.com")},
-		{"email no longer verified", GitHubProfile{ProviderUserID: "12345"}},
+		{"email no longer verified", ProviderProfile{Provider: ProviderGitHub, ProviderUserID: "12345"}},
 		{"email malformed", verifiedProfile("not-an-email")},
 	}
 	for _, tt := range tests {
@@ -173,9 +173,9 @@ func TestLink_FindsByProviderUserIDFirst(t *testing.T) {
 			e.accounts.rows["github/12345"] = uuid.MustParse(linked.ID)
 			before, accounts := maps.Clone(e.members.byID), maps.Clone(e.accounts.rows)
 
-			got, err := e.svc.LinkGitHub(context.Background(), tt.profile)
+			got, err := e.svc.LinkOAuth(context.Background(), tt.profile)
 			if err != nil {
-				t.Fatalf("LinkGitHub: %v", err)
+				t.Fatalf("LinkOAuth: %v", err)
 			}
 			if got != linked {
 				t.Fatalf("got %+v, want the linked member %+v", got, linked)
@@ -191,7 +191,7 @@ func TestLink_RejectsUnverifiedExistingMember(t *testing.T) {
 	e.seed("reader@example.com", false) // anyone could have set this password
 	before := maps.Clone(e.members.byID)
 
-	got, err := e.svc.LinkGitHub(context.Background(), verifiedProfile("reader@example.com"))
+	got, err := e.svc.LinkOAuth(context.Background(), verifiedProfile("reader@example.com"))
 	if !errors.Is(err, authdomain.ErrOAuthEmailUnverified) || got != (member.Member{}) {
 		t.Fatalf("got %+v, %v; want no member and ErrOAuthEmailUnverified", got, err)
 	}
@@ -202,9 +202,9 @@ func TestLink_RejectsUnverifiedExistingMember(t *testing.T) {
 func TestLink_CreatesNewMemberWhenNoMatch(t *testing.T) {
 	e := newLinkEnv()
 
-	got, err := e.svc.LinkGitHub(context.Background(), verifiedProfile(" New@Example.com "))
+	got, err := e.svc.LinkOAuth(context.Background(), verifiedProfile(" New@Example.com "))
 	if err != nil {
-		t.Fatalf("LinkGitHub: %v", err)
+		t.Fatalf("LinkOAuth: %v", err)
 	}
 	id, err := uuid.Parse(got.ID)
 	if err != nil {
@@ -231,7 +231,7 @@ func TestLink_RejectsEmptyProviderUserID(t *testing.T) {
 	profile := verifiedProfile("reader@example.com")
 	profile.ProviderUserID = ""
 
-	got, err := e.svc.LinkGitHub(context.Background(), profile)
+	got, err := e.svc.LinkOAuth(context.Background(), profile)
 	if err == nil || got != (member.Member{}) {
 		t.Fatalf("got %+v, %v; want no member and an error", got, err)
 	}
@@ -245,7 +245,7 @@ func TestLink_RejectsEmptyProviderUserID(t *testing.T) {
 func TestLink_FailsClosed(t *testing.T) {
 	tests := []struct {
 		name    string
-		profile GitHubProfile
+		profile ProviderProfile
 		setup   func(*linkEnv)
 		wantErr error
 		// wantMembers counts rows in the fake, which does not roll back.
@@ -276,7 +276,7 @@ func TestLink_FailsClosed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newLinkEnv()
 			tt.setup(e)
-			got, err := e.svc.LinkGitHub(context.Background(), tt.profile)
+			got, err := e.svc.LinkOAuth(context.Background(), tt.profile)
 			if !errors.Is(err, tt.wantErr) || got != (member.Member{}) {
 				t.Fatalf("got %+v, %v; want no member and %v", got, err, tt.wantErr)
 			}
@@ -284,5 +284,87 @@ func TestLink_FailsClosed(t *testing.T) {
 				t.Fatalf("members = %+v, want %d", e.members.byID, tt.wantMembers)
 			}
 		})
+	}
+}
+
+func googleProfile(userID, email string, verified bool) ProviderProfile {
+	return ProviderProfile{Provider: ProviderGoogle, ProviderUserID: userID, Email: email, EmailVerified: verified}
+}
+
+func TestGoogleLink_IgnoresUnverifiedEmail(t *testing.T) {
+	const email = "reader@example.com"
+	tests := []struct {
+		name    string
+		profile ProviderProfile
+	}{
+		{"unverified, matches a member", googleProfile("g-1", email, false)},
+		{"unverified, matches nobody", googleProfile("g-1", "new@example.com", false)},
+		{"marked verified but empty", googleProfile("g-1", "", true)},
+		{"no email at all", googleProfile("g-1", "", false)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newLinkEnv()
+			e.seed(email, true)
+			before := maps.Clone(e.members.byID)
+
+			got, err := e.svc.LinkOAuth(context.Background(), tt.profile)
+			if !errors.Is(err, authdomain.ErrOAuthNoVerifiedEmail) || got != (member.Member{}) {
+				t.Fatalf("got %+v, %v; want no member and ErrOAuthNoVerifiedEmail", got, err)
+			}
+			e.assertCalls(t, "MemberID(tx)", "")
+			e.assertUnchanged(t, before, map[string]uuid.UUID{})
+		})
+	}
+}
+
+func TestLink_SecondProviderSameEmailLinksSameMember(t *testing.T) {
+	e := newLinkEnv()
+	ctx := context.Background()
+
+	first, err := e.svc.LinkOAuth(ctx, verifiedProfile("reader@example.com"))
+	if err != nil {
+		t.Fatalf("github: %v", err)
+	}
+	second, err := e.svc.LinkOAuth(ctx, googleProfile("g-1", " Reader@Example.com ", true))
+	if err != nil {
+		t.Fatalf("google: %v", err)
+	}
+	if second.ID != first.ID || len(e.members.byID) != 1 {
+		t.Fatalf("members %q and %q of %d, want one member", first.ID, second.ID, len(e.members.byID))
+	}
+	id := uuid.MustParse(first.ID)
+	if want := map[string]uuid.UUID{"github/12345": id, "google/g-1": id}; !maps.Equal(e.accounts.rows, want) {
+		t.Fatalf("account links = %v, want %v", e.accounts.rows, want)
+	}
+}
+
+func TestLink_SameProviderUserIDDoesNotCollide(t *testing.T) {
+	e := newLinkEnv()
+	alice := e.seed("alice@example.com", true)
+	bob := e.seed("bob@example.com", true)
+	e.accounts.rows["github/12345"] = uuid.MustParse(alice.ID)
+
+	got, err := e.svc.LinkOAuth(context.Background(), googleProfile("12345", "bob@example.com", true))
+	if err != nil || got != bob {
+		t.Fatalf("got %+v, %v; want bob, not the GitHub account with the same id", got, err)
+	}
+	want := map[string]uuid.UUID{"github/12345": uuid.MustParse(alice.ID), "google/12345": uuid.MustParse(bob.ID)}
+	if !maps.Equal(e.accounts.rows, want) {
+		t.Fatalf("account links = %v, want %v", e.accounts.rows, want)
+	}
+}
+
+func TestLink_RejectsEmptyProvider(t *testing.T) {
+	e := newLinkEnv()
+	profile := verifiedProfile("reader@example.com")
+	profile.Provider = ""
+
+	got, err := e.svc.LinkOAuth(context.Background(), profile)
+	if err == nil || got != (member.Member{}) {
+		t.Fatalf("got %+v, %v; want no member and an error", got, err)
+	}
+	if e.tx.calls != 0 || len(e.accounts.ops) != 0 || len(e.members.calls) != 0 {
+		t.Fatalf("tx=%d accounts=%v members=%v, want no calls", e.tx.calls, e.accounts.ops, e.members.calls)
 	}
 }

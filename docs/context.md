@@ -10,7 +10,7 @@ owner's real goal is to **learn, by writing them by hand**:
 
 1. a member subscription system (sign-up, one paid tier, payment status via
    webhooks, content gating), and
-2. social sign-in with OAuth (GitHub), alongside email + password.
+2. social sign-in with OAuth (GitHub and Google), alongside email + password.
 
 Success = the owner can explain and debug every step of both flows because
 they wrote them, and the blog works end to end locally and on Vercel.
@@ -33,7 +33,7 @@ English).
 | Subscription | Free + one monthly Paid plan, Stripe **test mode**. Access granted only by verified webhooks |
 | Content | Markdown posts, `access: public | members | paid`, embedded with `go:embed`. Gated pages show the excerpt only |
 | Newsletter | Members only, opt-in from account page, PDPA consent recorded, sent by a GitHub Actions job |
-| Proxy / deploy | Caddy locally (`https://blog.localhost`); Vercel in production (Go preset), Resend for mail; migrations via GitHub Actions before deploy; GitHub sign-in disabled on Preview |
+| Proxy / deploy | Caddy locally (`https://blog.localhost`); Vercel in production (Go preset), Resend for mail; migrations via GitHub Actions before deploy; GitHub and Google sign-in disabled on Preview |
 | Standards | OWASP Top 10:2025, ASVS 5.0 (L2 auth/session/OAuth, L1 access/input), RFC 9700, NIST 800-63B, PDPA, PCI via Stripe Checkout only |
 | Process | GitHub Flow, CI, Dependabot, Conventional Commits, ADRs |
 
@@ -51,8 +51,9 @@ English).
       standard-library vulnerabilities fixed in go1.26.9–1.26.11 (project pins go1.26.0;
       toolchain bump is an owner decision). **Not yet merged to main or deployed**; the
       owner to-do list below is still open.
-- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–6 built (GitHub sign-in creates
-      a session; its routes are not mounted when `APP_ENV=preview`)
+- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–7 built (GitHub and Google
+      sign-in create a session; their routes are not mounted when
+      `APP_ENV=preview`)
 - [ ] Plans 4–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the
@@ -67,18 +68,20 @@ auth and billing plans (2–4).
 - Vercel project (Framework Preset: Go — confirm against Vercel's current Go
   docs, which could not be fetched here), Neon (prod + preview branches),
   Resend account + verified domain, two GitHub OAuth Apps (local, production),
-  Stripe test account with one monthly Price, Stripe CLI.
+  two Google OAuth clients (local, production; callback
+  `BASE_URL` + `/auth/google/callback`), Stripe test account with one monthly
+  Price, Stripe CLI.
 - GitHub repository secrets for CI/deploy: `VERCEL_TOKEN`, `VERCEL_ORG_ID`,
   `VERCEL_PROJECT_ID`, `PROD_DATABASE_URL`, `PREVIEW_DATABASE_URL`; Vercel env
   vars per environment: `APP_ENV`, `BASE_URL`, `DATABASE_URL`,
   `TRUST_PROXY_HEADERS=true`, `MAIL_DRIVER`, `MAIL_FROM`, `RESEND_API_KEY`
   (production uses `MAIL_DRIVER=resend`). Locally, `APP_ENV=development` needs
   `MAIL_DRIVER=smtp` and `SMTP_ADDR` (Mailpit).
-- GitHub OAuth credentials: `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are
-  required at startup unless `APP_ENV=preview`. **Set them in Vercel (production)
-  before Plan 3 reaches `main`**, or the deployed app will not start, even though
-  the GitHub routes are not mounted yet. Locally, add them to `.env` (git-ignored);
-  `docker compose` passes them to the app.
+- OAuth credentials: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
+  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are required at startup unless
+  `APP_ENV=preview`. **Set them in Vercel (production) before Plan 3 reaches
+  `main`**, or the deployed app will not start. Locally, add them to `.env`
+  (git-ignored); `docker compose` passes them to the app.
 - Branch protection on `main`: require `generate`, `test`, `lint`, `vuln`,
   `secrets`.
 - First run on a Docker host: `docker compose up` (Caddy, app, Postgres) was

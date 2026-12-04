@@ -34,6 +34,8 @@ func TestLoad_Defaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://x")
 	t.Setenv("GITHUB_CLIENT_ID", "id")
 	t.Setenv("GITHUB_CLIENT_SECRET", "secret")
+	t.Setenv("GOOGLE_CLIENT_ID", "id")
+	t.Setenv("GOOGLE_CLIENT_SECRET", "secret")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -92,6 +94,8 @@ func baseEnv(t *testing.T) {
 	t.Setenv("RESEND_API_KEY", "")
 	t.Setenv("GITHUB_CLIENT_ID", "id")
 	t.Setenv("GITHUB_CLIENT_SECRET", "secret")
+	t.Setenv("GOOGLE_CLIENT_ID", "id")
+	t.Setenv("GOOGLE_CLIENT_SECRET", "secret")
 }
 
 func TestConfig_MailDriverRequired(t *testing.T) {
@@ -174,6 +178,51 @@ func TestConfig_GitHubValidation(t *testing.T) {
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("want error naming %s, got %v", tt.wantErr, err)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error leaks the secret value: %v", err)
+			}
+		})
+	}
+}
+
+func TestConfig_GoogleValidation(t *testing.T) {
+	const secret = "s3cr3t-value"
+	tests := []struct {
+		name    string
+		appEnv  string
+		id      string
+		secret  string
+		wantErr string // empty = ok
+	}{
+		{"development ok", "development", "id", secret, ""},
+		{"development none", "development", "", "", "GOOGLE_CLIENT_ID"},
+		{"development no secret", "development", "id", "", "GOOGLE_CLIENT_SECRET"},
+		{"production ok", "production", "id", secret, ""},
+		{"production none", "production", "", "", "GOOGLE_CLIENT_ID"},
+		{"production no id", "production", "", secret, "GOOGLE_CLIENT_ID"},
+		{"preview none ok", "preview", "", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			baseEnv(t)
+			setMail(t)
+			t.Setenv("APP_ENV", tt.appEnv)
+			t.Setenv("GOOGLE_CLIENT_ID", tt.id)
+			t.Setenv("GOOGLE_CLIENT_SECRET", tt.secret)
+
+			cfg, err := config.Load()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				if cfg.GoogleClientID != tt.id || cfg.GoogleClientSecret != tt.secret {
+					t.Errorf("google fields not loaded")
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr+" is required unless APP_ENV=preview") {
 				t.Fatalf("want error naming %s, got %v", tt.wantErr, err)
 			}
 			if strings.Contains(err.Error(), secret) {

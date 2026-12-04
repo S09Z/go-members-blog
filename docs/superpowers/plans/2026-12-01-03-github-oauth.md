@@ -203,7 +203,7 @@ Verification: `git log -1 --stat` lists this file only.
 ### Task 9: Rate limit, ASVS rows, end-to-end test
 
 **Files:**
-- Modify: `internal/delivery/http/authlimits.go` (add `GitHubCallbackRule`)
+- Modify: `internal/delivery/http/authlimits.go` (add `GitHubCallbackRule`; the callback rate limit covers both providers' callbacks, `/auth/github/callback` and `/auth/google/callback`)
 - Modify: `docs/security/asvs.md` (OAuth and OIDC rows, each with a test name)
 - Test: `test/integration/github_flow_test.go` (full flow against the fake GitHub server)
 
