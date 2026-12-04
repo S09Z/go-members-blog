@@ -21,7 +21,7 @@ func TestGitHubLink_CreateStoresVerifiedPasswordlessMember(t *testing.T) {
 	tx := db.NewTxManager(pool)
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	svc := authusecase.NewGitHubService(nil, memberpg.NewMemberRepo(tx), authpg.NewOAuthAccountRepo(tx),
-		tx, fixedClock{now})
+		tx, fixedClock{now}, nil)
 	profile := authusecase.GitHubProfile{
 		ProviderUserID: "12345", PrimaryVerifiedEmail: "New@Example.com", PrimaryVerified: true,
 	}

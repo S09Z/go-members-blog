@@ -28,6 +28,13 @@ func (s *Service) startSession(ctx context.Context, memberID string) (string, er
 	return raw, nil
 }
 
+// CreateSessionFor starts a new session for a member whose identity the caller
+// has already established, and returns the raw session token. It implements
+// SessionCreator.
+func (s *Service) CreateSessionFor(ctx context.Context, memberID string) (string, error) {
+	return s.startSession(ctx, memberID)
+}
+
 // SignOut deletes the session. An unknown token is not an error.
 func (s *Service) SignOut(ctx context.Context, rawSessionToken string) error {
 	if err := s.sessions.Delete(ctx, authdomain.HashToken(rawSessionToken)); err != nil {

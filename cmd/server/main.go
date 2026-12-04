@@ -27,6 +27,7 @@ import (
 	"github.com/s09z/go-members-blog/internal/infrastructure/clock"
 	"github.com/s09z/go-members-blog/internal/infrastructure/config"
 	"github.com/s09z/go-members-blog/internal/infrastructure/db"
+	"github.com/s09z/go-members-blog/internal/infrastructure/github"
 	"github.com/s09z/go-members-blog/internal/infrastructure/hasher"
 	"github.com/s09z/go-members-blog/internal/infrastructure/hibp"
 	"github.com/s09z/go-members-blog/internal/infrastructure/mail"
@@ -109,12 +110,7 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	}
 	postService := postusecase.NewService(posts)
 
-	errs := httperr.New(logger,
-		httperr.Mapping{Err: postdomain.ErrNotFound, Status: http.StatusNotFound},
-		httperr.Mapping{Err: authdomain.ErrTokenInvalid, Status: http.StatusBadRequest},
-		httperr.Mapping{Err: authdomain.ErrTokenUsed, Status: http.StatusBadRequest},
-		httperr.Mapping{Err: authdomain.ErrTokenExpired, Status: http.StatusBadRequest},
-	)
+	errs := httperr.New(logger, errorMappings()...)
 
 	var mailer authusecase.Mailer
 	switch cfg.MailDriver {
@@ -125,8 +121,9 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	}
 	tx := db.NewTxManager(pool)
 	clk := clock.System{}
+	members := memberpg.NewMemberRepo(tx)
 	authService, err := authusecase.NewService(
-		memberpg.NewMemberRepo(tx), authpg.NewSessionRepo(tx), authpg.NewTokenRepo(tx),
+		members, authpg.NewSessionRepo(tx), authpg.NewTokenRepo(tx),
 		hasher.Argon2id{}, hibp.New(hibp.DefaultBaseURL), mailer, clk, tx, cfg.BaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("build auth service: %w", err)
@@ -152,11 +149,47 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 		_, _ = io.WriteString(w, "ok")
 	}
 
+	modules := []delivery.Module{posthttp.New(postService, errs), authHandler, accountHandler}
+	// GitHub sign-in is off on Preview: preview URLs change per PR and an OAuth
+	// App allows one callback URL. Unmounted routes answer 404.
+	if cfg.Env != "preview" {
+		client := github.NewClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.BaseURL)
+		service := authusecase.NewGitHubService(client, members, authpg.NewOAuthAccountRepo(tx), tx, clk, authService)
+		modules = append(modules, authhttp.NewGitHubHandler(authhttp.GitHubDeps{
+			Provider: client, Service: service, Errors: errs,
+		}))
+	}
+
 	return delivery.NewRouter(delivery.RouterDeps{
 		Logger:  logger,
 		Errors:  errs,
-		Modules: []delivery.Module{posthttp.New(postService, errs), authHandler, accountHandler},
+		Modules: modules,
 		Health:  health,
 		Session: middleware.Session(authService, authhttp.CookieName),
 	}), nil
+}
+
+// errorMappings ties domain errors to the status, and any special text, of the
+// page they produce.
+func errorMappings() []httperr.Mapping {
+	return []httperr.Mapping{
+		{Err: postdomain.ErrNotFound, Status: http.StatusNotFound},
+		{Err: authdomain.ErrTokenInvalid, Status: http.StatusBadRequest},
+		{Err: authdomain.ErrTokenUsed, Status: http.StatusBadRequest},
+		{Err: authdomain.ErrTokenExpired, Status: http.StatusBadRequest},
+		{
+			Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest,
+			Message: "That GitHub sign-in attempt could not be completed. Please start again.",
+		},
+		{
+			Err: authdomain.ErrOAuthNoVerifiedEmail, Status: http.StatusForbidden,
+			Message: "Your GitHub account has no verified primary email. Verify it on GitHub, then try again.",
+		},
+		{
+			Err: authdomain.ErrOAuthEmailUnverified, Status: http.StatusForbidden,
+			Message: "An account with this email exists, but its email is not verified. " +
+				"Sign in with its password (reset the password if you did not set it), " +
+				"send a new verification email from your account page and confirm it, then try GitHub again.",
+		},
+	}
 }

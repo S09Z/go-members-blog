@@ -1,21 +1,30 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
+	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
+	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
 	"github.com/s09z/go-members-blog/internal/infrastructure/config"
 	"github.com/s09z/go-members-blog/internal/infrastructure/db"
 )
 
 func testHandler(t *testing.T) (http.Handler, func()) {
 	t.Helper()
+	return testHandlerWith(t, config.Config{Env: "development"})
+}
+
+func testHandlerWith(t *testing.T, cfg config.Config) (http.Handler, func()) {
+	t.Helper()
 	pool := db.NewTestDB(t)
-	h, err := newHandler(config.Config{Env: "development"}, pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h, err := newHandler(cfg, pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("newHandler: %v", err)
 	}
@@ -52,5 +61,99 @@ func TestNewHandler_ServesIndexAndGatesPaidPost(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/posts/why-i-cancelled-everything", nil))
 	if strings.Contains(rec.Body.String(), "BODY-MARKER-PAID") {
 		t.Fatal("paid body leaked through the wired server")
+	}
+}
+
+func githubConfig(env string) config.Config {
+	return config.Config{
+		Env: env, BaseURL: "https://blog.example",
+		GitHubClientID: "client-id", GitHubClientSecret: "client-secret",
+	}
+}
+
+func get(h http.Handler, target string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	return rec
+}
+
+func TestGitHub_NotFoundOnPreview(t *testing.T) {
+	// Credentials are set on purpose: only the environment closes the routes.
+	h, _ := testHandlerWith(t, githubConfig("preview"))
+	for _, target := range []string{"/auth/github", "/auth/github/callback?state=s&code=c"} {
+		rec := get(h, target)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", target, rec.Code)
+		}
+		if n := len(rec.Result().Cookies()); n != 0 {
+			t.Errorf("GET %s set %d cookies, want 0", target, n)
+		}
+	}
+}
+
+func TestGitHub_MountedOutsidePreview(t *testing.T) {
+	for _, env := range []string{"development", "production"} {
+		t.Run(env, func(t *testing.T) {
+			h, _ := testHandlerWith(t, githubConfig(env))
+			rec := get(h, "/auth/github")
+			if rec.Code != http.StatusFound {
+				t.Fatalf("GET /auth/github = %d, want 302", rec.Code)
+			}
+			loc, err := url.Parse(rec.Header().Get("Location"))
+			if err != nil {
+				t.Fatalf("parse location: %v", err)
+			}
+			if loc.Scheme != "https" || loc.Host != "github.com" || loc.Path != "/login/oauth/authorize" {
+				t.Fatalf("redirects to %s://%s%s, want GitHub's authorize page", loc.Scheme, loc.Host, loc.Path)
+			}
+			if got, want := loc.Query().Get("redirect_uri"), "https://blog.example/auth/github/callback"; got != want {
+				t.Fatalf("redirect_uri = %q, want %q", got, want)
+			}
+			if got := loc.Query().Get("client_id"); got != "client-id" {
+				t.Fatalf("client_id = %q, want the configured one", got)
+			}
+
+			// A callback without a state cookie never reaches GitHub; it shows
+			// the page the wired error mappings give.
+			rec = get(h, "/auth/github/callback?state=s&code=c")
+			if rec.Code != http.StatusBadRequest ||
+				!strings.Contains(rec.Body.String(), "That GitHub sign-in attempt could not be completed. Please start again.") {
+				t.Fatalf("callback without cookie = %d, want 400 with the start-again message", rec.Code)
+			}
+		})
+	}
+}
+
+func TestErrorMappings_GitHubSignInPages(t *testing.T) {
+	tests := []struct {
+		err     error
+		status  int
+		message string
+	}{
+		{
+			authdomain.ErrOAuthCallback, http.StatusBadRequest,
+			"That GitHub sign-in attempt could not be completed. Please start again.",
+		},
+		{
+			authdomain.ErrOAuthNoVerifiedEmail, http.StatusForbidden,
+			"Your GitHub account has no verified primary email. Verify it on GitHub, then try again.",
+		},
+		{
+			authdomain.ErrOAuthEmailUnverified, http.StatusForbidden,
+			"An account with this email exists, but its email is not verified. Sign in with its password " +
+				"(reset the password if you did not set it), send a new verification email from your account " +
+				"page and confirm it, then try GitHub again.",
+		},
+	}
+	errs := httperr.New(slog.New(slog.NewTextHandler(io.Discard, nil)), errorMappings()...)
+	for _, tt := range tests {
+		t.Run(tt.err.Error(), func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			errs.Render(rec, httptest.NewRequest(http.MethodGet, "/auth/github/callback", nil),
+				fmt.Errorf("finish github sign-in: %w", tt.err))
+			if rec.Code != tt.status || !strings.Contains(rec.Body.String(), tt.message) {
+				t.Fatalf("got %d, want %d with %q in: %s", rec.Code, tt.status, tt.message, rec.Body.String())
+			}
+		})
 	}
 }

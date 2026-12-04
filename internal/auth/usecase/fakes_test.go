@@ -162,13 +162,17 @@ func (f *fakeOAuthAccounts) Create(ctx context.Context, id uuid.UUID, provider, 
 }
 
 type fakeSessions struct {
-	rows map[string]authdomain.Session // key: string(hash)
-	ops  []string
+	rows      map[string]authdomain.Session // key: string(hash)
+	ops       []string
+	createErr error
 }
 
 func newFakeSessions() *fakeSessions { return &fakeSessions{rows: map[string]authdomain.Session{}} }
 
 func (f *fakeSessions) Create(_ context.Context, h []byte, id uuid.UUID, created, expires time.Time) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
 	f.rows[string(h)] = authdomain.Session{TokenHash: h, MemberID: id.String(), CreatedAt: created, ExpiresAt: expires}
 	return nil
 }
