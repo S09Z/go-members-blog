@@ -309,10 +309,12 @@ func (f *fakeRefresh) DeleteAllForMember(ctx context.Context, id uuid.UUID) erro
 
 type fakeTokens struct {
 	rows []*authdomain.EmailToken
-	ops  []string
+	ops  []string // uses
+	made []string // creations and deletions
 }
 
-func (f *fakeTokens) Create(_ context.Context, t authdomain.EmailToken) error {
+func (f *fakeTokens) Create(ctx context.Context, t authdomain.EmailToken) error {
+	f.made = append(f.made, opName("Create", ctx))
 	f.rows = append(f.rows, &t)
 	return nil
 }
@@ -337,7 +339,8 @@ func (f *fakeTokens) MarkUsed(ctx context.Context, h []byte, at time.Time) error
 	}
 	return authdomain.ErrTokenUsed
 }
-func (f *fakeTokens) DeleteForMember(_ context.Context, id uuid.UUID, p authdomain.Purpose) error {
+func (f *fakeTokens) DeleteForMember(ctx context.Context, id uuid.UUID, p authdomain.Purpose) error {
+	f.made = append(f.made, opName("DeleteForMember", ctx))
 	kept := f.rows[:0]
 	for _, r := range f.rows {
 		if r.MemberID != id.String() || r.Purpose != p {

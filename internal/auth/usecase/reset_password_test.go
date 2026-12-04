@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
 )
 
 // resetRequested is a service with a verified member who holds a reset link.
@@ -136,5 +140,89 @@ func TestConfirmReset_FailureSendsNothing(t *testing.T) {
 				t.Fatalf("mailed after a failed reset: %q", e.mailer.sent[before].Subject)
 			}
 		})
+	}
+}
+
+// Two requests at once must not each store a link, so the old ones are replaced
+// under the member's lock. The mail waits for the commit.
+func TestRequestReset_ReplacesTheLinkUnderTheMemberLock(t *testing.T) {
+	e := newEnv(t)
+	e.signUpVerified(t, "a@x.com")
+	e.tx.calls, e.members.ops, e.tokens.made = 0, nil, nil
+	e.members.onLock = func() {
+		if len(e.tokens.made) != 0 {
+			t.Errorf("token writes before the lock: %v", e.tokens.made)
+		}
+	}
+
+	if err := e.svc.RequestReset(context.Background(), "a@x.com"); err != nil {
+		t.Fatal(err)
+	}
+
+	if e.tx.calls != 1 || strings.Join(e.members.ops, ",") != "Lock(tx)" ||
+		strings.Join(e.tokens.made, ",") != "DeleteForMember(tx),Create(tx)" {
+		t.Fatalf("tx calls=%d members=%v tokens=%v", e.tx.calls, e.members.ops, e.tokens.made)
+	}
+	if e.mailer.last.inTx {
+		t.Fatal("the link must be mailed outside the transaction")
+	}
+}
+
+func TestRequestReset_FailedCommitSendsNothing(t *testing.T) {
+	e := newEnv(t)
+	e.signUpVerified(t, "a@x.com")
+	e.tx.commitErr = errBoom
+	before := len(e.mailer.sent)
+
+	if err := e.svc.RequestReset(context.Background(), "a@x.com"); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want the commit failure", err)
+	}
+	if len(e.mailer.sent) != before {
+		t.Fatal("mailed a link that was never stored")
+	}
+}
+
+func TestConfirmReset_DeletesEveryResetTokenOfTheMember(t *testing.T) {
+	e, token := resetRequested(t)
+	ctx := context.Background()
+	m, err := e.members.ByEmail(ctx, "a@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Tokens beside the one being used: a second reset link, a verification
+	// link and another member's reset link.
+	store := func(memberID string, p authdomain.Purpose) string {
+		t.Helper()
+		raw, err := e.svc.issueToken(ctx, memberID, p, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	second := store(m.ID, authdomain.PurposeReset)
+	verify := store(m.ID, authdomain.PurposeVerify)
+	other := store(uuid.NewString(), authdomain.PurposeReset)
+	e.tokens.made = nil
+
+	if err := e.svc.ConfirmReset(ctx, token, "another good password"); err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.Join(e.tokens.made, ",") != "DeleteForMember(tx)" {
+		t.Fatalf("tokens = %v, want the deletion inside the transaction", e.tokens.made)
+	}
+	for _, tt := range []struct {
+		name, raw string
+		purpose   authdomain.Purpose
+		live      bool
+	}{
+		{"second reset link", second, authdomain.PurposeReset, false},
+		{"verification link", verify, authdomain.PurposeVerify, true},
+		{"another member's reset link", other, authdomain.PurposeReset, true},
+	} {
+		_, err := e.tokens.ByHash(ctx, authdomain.HashToken(tt.raw), tt.purpose, e.clock.Now())
+		if (err == nil) != tt.live {
+			t.Errorf("%s: live = %t, want %t", tt.name, err == nil, tt.live)
+		}
 	}
 }

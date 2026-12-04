@@ -14,6 +14,7 @@ import (
 
 // RequestReset mails a reset link when the email belongs to a member. It
 // returns nil either way so the response never reveals which emails exist.
+// Earlier links stop working: only the newest one is live.
 func (s *Service) RequestReset(ctx context.Context, email string) error {
 	norm, err := member.NormalizeEmail(email)
 	if err != nil {
@@ -30,12 +31,16 @@ func (s *Service) RequestReset(ctx context.Context, email string) error {
 	if err != nil {
 		return fmt.Errorf("parse member id: %w", err)
 	}
-	if err := s.tokens.DeleteForMember(ctx, id, authdomain.PurposeReset); err != nil {
-		return fmt.Errorf("delete old tokens: %w", err)
-	}
-	raw, err := s.issueToken(ctx, m.ID, authdomain.PurposeReset, ResetTokenTTL)
-	if err != nil {
+	var raw string
+	err = s.withMemberLock(ctx, id, func(ctx context.Context) error {
+		if err := s.tokens.DeleteForMember(ctx, id, authdomain.PurposeReset); err != nil {
+			return fmt.Errorf("delete old tokens: %w", err)
+		}
+		raw, err = s.issueToken(ctx, m.ID, authdomain.PurposeReset, ResetTokenTTL)
 		return err
+	})
+	if err != nil {
+		return fmt.Errorf("replace reset token: %w", err)
 	}
 	return s.send(ctx, m.Email, "Reset your password",
 		"Choose a new password:\n"+s.baseURL+"/reset/confirm?token="+url.QueryEscape(raw)+"\n"+
@@ -43,9 +48,10 @@ func (s *Service) RequestReset(ctx context.Context, email string) error {
 }
 
 // ConfirmReset sets a new password from a reset token. Marking the token used,
-// storing the hash and revoking every session and refresh token happen in one
-// transaction; once it has committed the member is mailed a notice, and a
-// failure there is only logged. A bad token returns ErrTokenInvalid.
+// storing the hash, deleting the member's reset tokens and revoking every
+// session and refresh token happen in one transaction. Once it has committed
+// the member is mailed a notice, and a failure there is only logged. A bad
+// token returns ErrTokenInvalid.
 func (s *Service) ConfirmReset(ctx context.Context, rawToken, newPassword string) error {
 	if err := s.checkPassword(ctx, newPassword); err != nil {
 		return err
@@ -57,6 +63,9 @@ func (s *Service) ConfirmReset(ctx context.Context, rawToken, newPassword string
 	memberID, err := s.consumeToken(ctx, rawToken, authdomain.PurposeReset, func(ctx context.Context, id uuid.UUID) error {
 		if err := s.members.SetPasswordHash(ctx, id, hash); err != nil {
 			return fmt.Errorf("set password hash: %w", err)
+		}
+		if err := s.tokens.DeleteForMember(ctx, id, authdomain.PurposeReset); err != nil {
+			return fmt.Errorf("delete reset tokens: %w", err)
 		}
 		if err := s.sessions.DeleteAllForMember(ctx, id); err != nil {
 			return fmt.Errorf("revoke sessions: %w", err)
