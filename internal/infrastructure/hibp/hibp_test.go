@@ -2,9 +2,13 @@ package hibp_test
 
 import (
 	"context"
+	"crypto/sha1" //nolint:gosec // HIBP's range API is defined over SHA-1.
+	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -93,5 +97,50 @@ func TestBreachChecker_NonOKStatus(t *testing.T) {
 	breached, err := hibp.New(srv.URL+"/range/").IsBreached(context.Background(), "password")
 	if err == nil || breached {
 		t.Fatalf("IsBreached = %v, %v; want false, error", breached, err)
+	}
+}
+
+func TestBreachChecker_ErrorsOmitHashPrefix(t *testing.T) {
+	const password = "correct horse battery staple"
+	sum := sha1.Sum([]byte(password)) //nolint:gosec // see import comment
+	hashPrefix := hex.EncodeToString(sum[:])[:5]
+
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		baseURL string
+		wantIs  error
+		wantMsg string
+	}{
+		{"unreachable server", context.Background(), closed.URL + "/range/", syscall.ECONNREFUSED, "connection refused"},
+		{"cancelled context", cancelled, closed.URL + "/range/", context.Canceled, "context canceled"},
+		{"unparsable base URL", context.Background(), "://bad/range/", nil, "missing protocol scheme"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			breached, err := hibp.New(tt.baseURL).IsBreached(tt.ctx, password)
+			if err == nil || breached {
+				t.Fatalf("IsBreached = %v, %v; want false, error", breached, err)
+			}
+			msg := err.Error()
+			if strings.Contains(strings.ToLower(msg), hashPrefix) {
+				t.Errorf("error %q contains the hash prefix %q", msg, hashPrefix)
+			}
+			if strings.Contains(msg, "/range/") {
+				t.Errorf("error %q contains the request URL", msg)
+			}
+			if !strings.Contains(msg, tt.wantMsg) {
+				t.Errorf("error %q; want cause %q", msg, tt.wantMsg)
+			}
+			if tt.wantIs != nil && !errors.Is(err, tt.wantIs) {
+				t.Errorf("errors.Is(%v, %v) = false; want true", err, tt.wantIs)
+			}
+		})
 	}
 }
