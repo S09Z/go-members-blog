@@ -31,6 +31,9 @@ type Renewal struct {
 //   - Any other token rotated longer ago has been copied: its whole family is
 //     revoked.
 //
+// What a renewal issues ends when the presented token does, so a sign-in ends
+// RefreshTTL after it began.
+//
 // An unknown, expired or reused token returns authdomain.ErrSessionNotFound.
 func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal, error) {
 	hash := authdomain.HashToken(rawRefreshToken)
@@ -78,20 +81,20 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal,
 			if err := s.refresh.Supersede(ctx, t.SuccessorHash, now); err != nil {
 				return fmt.Errorf("supersede refresh token: %w", err)
 			}
-			if renewal.Tokens, err = s.replace(ctx, hash, memberID, familyID, now); err != nil {
+			if renewal.Tokens, err = s.replace(ctx, hash, memberID, familyID, now, t.ExpiresAt); err != nil {
 				return err
 			}
 		case !t.ExpiresAt.After(now):
 			return authdomain.ErrSessionNotFound
 		case t.UsedAt != nil:
-			if renewal.Tokens.Session, err = s.issueSession(ctx, memberID, familyID, now); err != nil {
+			if renewal.Tokens.Session, err = s.issueSession(ctx, memberID, familyID, now, t.ExpiresAt); err != nil {
 				return err
 			}
 		default:
 			if err := s.refresh.MarkUsed(ctx, hash, now); err != nil {
 				return fmt.Errorf("use refresh token: %w", err)
 			}
-			if renewal.Tokens, err = s.replace(ctx, hash, memberID, familyID, now); err != nil {
+			if renewal.Tokens, err = s.replace(ctx, hash, memberID, familyID, now, t.ExpiresAt); err != nil {
 				return err
 			}
 		}
@@ -126,10 +129,10 @@ func (s *Service) successorUnpresented(ctx context.Context, t authdomain.Refresh
 	return next.UsedAt == nil && next.SupersededAt == nil, nil
 }
 
-// replace issues the successor of a used token and records it as such. It must
-// run under the member's lock.
-func (s *Service) replace(ctx context.Context, used []byte, memberID, familyID uuid.UUID, now time.Time) (Tokens, error) {
-	tokens, err := s.issueTokens(ctx, memberID, familyID, now)
+// replace issues the successor of a used token, ending at end as that one does,
+// and records it as such. It must run under the member's lock.
+func (s *Service) replace(ctx context.Context, used []byte, memberID, familyID uuid.UUID, now, end time.Time) (Tokens, error) {
+	tokens, err := s.issueTokens(ctx, memberID, familyID, now, end)
 	if err != nil {
 		return Tokens{}, err
 	}

@@ -16,9 +16,11 @@ import (
 const (
 	VerifyTokenTTL = 24 * time.Hour
 	ResetTokenTTL  = 30 * time.Minute
-	// SessionTTL is the whole life of a session: using it does not extend it.
+	// SessionTTL is the longest life of a session: using it does not extend it.
 	SessionTTL = 15 * time.Minute
-	// RefreshTTL runs from the issue of each refresh token.
+	// RefreshTTL is the longest a sign-in lasts. It runs from the sign-in:
+	// renewals pass its end on to the tokens they issue, and no session outlives
+	// it.
 	RefreshTTL = 30 * 24 * time.Hour
 	// ReuseGrace is how long after its latest rotation a refresh token still
 	// renews a session, for requests the browser sent at the same moment. Later
