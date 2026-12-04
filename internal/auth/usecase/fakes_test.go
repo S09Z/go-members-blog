@@ -18,11 +18,17 @@ type txKey struct{}
 
 // fakeTx runs fn and marks the context so fakes can record whether a write
 // happened inside the transaction.
-type fakeTx struct{ calls, rollbacks int }
+type fakeTx struct {
+	calls, rollbacks int
+	commitErr        error // fails a transaction whose fn succeeded
+}
 
 func (f *fakeTx) WithinTx(ctx context.Context, fn func(context.Context) error) error {
 	f.calls++
 	err := fn(context.WithValue(ctx, txKey{}, true))
+	if err == nil {
+		err = f.commitErr
+	}
 	if err != nil {
 		f.rollbacks++ // a real transaction would discard every write
 	}

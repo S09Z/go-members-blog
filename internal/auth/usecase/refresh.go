@@ -51,14 +51,15 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal,
 	}
 
 	var renewal Renewal
-	reused := false
+	var familyID uuid.UUID
+	reused, recovered := false, false
 	err = s.withMemberLock(ctx, memberID, func(ctx context.Context) error {
 		// Read again: it may have been used or revoked while we waited.
 		t, err := s.refresh.ByHash(ctx, hash)
 		if err != nil {
 			return fmt.Errorf("read refresh token: %w", err)
 		}
-		familyID, err := uuid.Parse(t.FamilyID)
+		familyID, err = uuid.Parse(t.FamilyID)
 		if err != nil {
 			return fmt.Errorf("parse family id: %w", err)
 		}
@@ -78,6 +79,7 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal,
 			if !lost {
 				return revoke()
 			}
+			recovered = true
 			if err := s.refresh.Supersede(ctx, t.SuccessorHash, now); err != nil {
 				return fmt.Errorf("supersede refresh token: %w", err)
 			}
@@ -106,8 +108,14 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal,
 	if err != nil {
 		return Renewal{}, fmt.Errorf("renew session: %w", err)
 	}
+	// Logged only now that the transaction has committed. Never add a token, a
+	// token hash or an email.
 	if reused {
+		s.log.WarnContext(ctx, "refresh token reused; sign-in revoked", "member_id", memberID, "family_id", familyID)
 		return Renewal{}, authdomain.ErrSessionNotFound
+	}
+	if recovered {
+		s.log.InfoContext(ctx, "lost refresh response recovered", "member_id", memberID, "family_id", familyID)
 	}
 	return renewal, nil
 }
