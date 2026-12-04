@@ -235,6 +235,9 @@ type fakeRefresh struct {
 	rows      map[string]authdomain.RefreshToken // key: string(hash)
 	ops       []string
 	createErr error
+	// supersedeErr and successorErr fail those writes; deleteErr fails
+	// DeleteFamily.
+	supersedeErr, successorErr, deleteErr error
 }
 
 func newFakeRefresh() *fakeRefresh { return &fakeRefresh{rows: map[string]authdomain.RefreshToken{}} }
@@ -266,7 +269,40 @@ func (f *fakeRefresh) MarkUsed(ctx context.Context, h []byte, at time.Time) erro
 	f.ops = append(f.ops, opName("MarkUsed", ctx))
 	return nil
 }
+
+// SetSuccessor mirrors the real repository: only a used, not superseded token.
+func (f *fakeRefresh) SetSuccessor(ctx context.Context, h, successor []byte, at time.Time) error {
+	if f.successorErr != nil {
+		return f.successorErr
+	}
+	t, ok := f.rows[string(h)]
+	if !ok || t.UsedAt == nil || t.SupersededAt != nil {
+		return authdomain.ErrSessionNotFound
+	}
+	t.SuccessorHash, t.UsedAt = successor, &at
+	f.rows[string(h)] = t
+	f.ops = append(f.ops, opName("SetSuccessor", ctx))
+	return nil
+}
+
+// Supersede mirrors the real repository: only an unused, not superseded token.
+func (f *fakeRefresh) Supersede(ctx context.Context, h []byte, at time.Time) error {
+	if f.supersedeErr != nil {
+		return f.supersedeErr
+	}
+	t, ok := f.rows[string(h)]
+	if !ok || t.UsedAt != nil || t.SupersededAt != nil {
+		return authdomain.ErrSessionNotFound
+	}
+	t.SupersededAt = &at
+	f.rows[string(h)] = t
+	f.ops = append(f.ops, opName("Supersede", ctx))
+	return nil
+}
 func (f *fakeRefresh) DeleteFamily(ctx context.Context, family uuid.UUID) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	for k, t := range f.rows {
 		if t.FamilyID == family.String() {
 			delete(f.rows, k)
