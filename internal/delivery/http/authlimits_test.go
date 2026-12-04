@@ -25,7 +25,7 @@ func TestRules_Values(t *testing.T) {
 		win   time.Duration
 	}{
 		{func(b bool) (string, int, time.Duration) { r := SignInIPRule(b); return r.Name, r.Limit, r.Window }, "signin-ip", 10, 15 * time.Minute},
-		{func(b bool) (string, int, time.Duration) { r := SignInEmailRule(b); return r.Name, r.Limit, r.Window }, "signin-email", 10, 15 * time.Minute},
+		{func(b bool) (string, int, time.Duration) { r := SignInEmailRule(b); return r.Name, r.Limit, r.Window }, "signin-email", 100, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := SignUpRule(b); return r.Name, r.Limit, r.Window }, "signup-ip", 5, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := ResetRequestRule(b); return r.Name, r.Limit, r.Window }, "reset-ip", 5, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := ResetConfirmRule(b); return r.Name, r.Limit, r.Window }, "reset-confirm-ip", 10, time.Hour},

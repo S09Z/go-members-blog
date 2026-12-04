@@ -205,7 +205,8 @@ sends a `nonce` and checks it in the ID token.
   verify anyone. Unverified members can sign in but are not linked to OAuth
   accounts and cannot buy a plan until verified.
 - Password reset: same token mechanism, invalidates other sessions.
-- Basic sign-in rate limiting per IP + email (in-memory is fine locally).
+- Basic sign-in rate limiting: 10 per 15 minutes per IP plus 100 per hour per
+  account.
 
 ### Subscription (Stripe)
 1. `POST /billing/checkout` (signed-in, verified) — create/reuse Stripe

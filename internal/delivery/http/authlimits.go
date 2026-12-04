@@ -70,13 +70,15 @@ func GitHubCallbackRule(trustProxy bool) middleware.Rule {
 	return ipRule("oauth-callback-ip", 10, 15*time.Minute, trustProxy)
 }
 
-// SignInEmailRule limits sign-in attempts to 10 per 15 minutes per account,
-// keyed on the SHA-256 of the normalized email so the raw address never
-// reaches the limiter table. An email that fails normalization is keyed on the
-// hash of the raw value. trustProxy is unused but keeps the constructors alike.
+// SignInEmailRule limits sign-in attempts to 100 per hour per account, keyed on
+// the SHA-256 of the normalized email so the raw address never reaches the
+// limiter table. An email that fails normalization is keyed on the hash of the
+// raw value. It is far above SignInIPRule, and mounted after it, so that one
+// client cannot keep an account locked out. trustProxy is unused but keeps the
+// constructors alike.
 func SignInEmailRule(_ bool) middleware.Rule {
 	return middleware.Rule{
-		Name: "signin-email", Limit: 10, Window: 15 * time.Minute,
+		Name: "signin-email", Limit: 100, Window: time.Hour,
 		KeyFunc: func(r *http.Request) string {
 			raw := r.PostFormValue("email") // parsed form is cached for the handler
 			if e, err := member.NormalizeEmail(raw); err == nil {

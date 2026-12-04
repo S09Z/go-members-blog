@@ -362,7 +362,7 @@ git commit -m "feat(auth): SMTP and Resend mailer adapters"
 - Produces:
   - `middleware.Session(svc, cookieName) func(http.Handler) http.Handler` — loads member into context; clears cookie on invalid session.
   - `middleware.RateLimit(lim, rule Rule) func(http.Handler) http.Handler` where `Rule{Name string; Limit int; Window time.Duration; KeyFunc func(*http.Request) string}`. Returns 429 with `Retry-After`.
-  - Rule values: sign-in 10/15 min per IP and per normalized email; sign-up 5/hour per IP; reset request 5/hour per IP; verify resend 3/hour per IP.
+  - Rule values: sign-in 10/15 min per IP and per normalized email (the per-email limit was later changed to 100/hour); sign-up 5/hour per IP; reset request 5/hour per IP; verify resend 3/hour per IP.
 
 - [ ] **Step 1: Write the failing tests**
 
