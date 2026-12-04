@@ -190,10 +190,21 @@ func (h *Handler) resetRequest(w http.ResponseWriter, r *http.Request) {
 		h.render(w, r, http.StatusUnprocessableEntity, authviews.ResetRequest(f, delivery.ViewerFrom(r.Context())))
 		return
 	}
-	if err := h.Service.RequestReset(r.Context(), email); err != nil {
-		// Only known addresses reach the mailer, so surfacing this error
-		// would reveal which addresses exist. Log it and answer as usual.
-		h.Logger.ErrorContext(r.Context(), "request password reset", "error", err)
+	// The per-account limit is checked here, not in the middleware: an
+	// exhausted one sends nothing but gets the usual answer, never a 429.
+	rule := delivery.ResetEmailRule(h.TrustProxy)
+	allowed, err := h.Limiter.Allow(r.Context(), rule.Name+":"+rule.KeyFunc(r), rule.Limit, rule.Window)
+	if err != nil { // fail closed, like middleware.RateLimit
+		h.Logger.ErrorContext(r.Context(), "rate limit", "rule", rule.Name, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if allowed {
+		if err := h.Service.RequestReset(r.Context(), email); err != nil {
+			// Only known addresses reach the mailer, so surfacing this error
+			// would reveal which addresses exist. Log it and answer as usual.
+			h.Logger.ErrorContext(r.Context(), "request password reset", "error", err)
+		}
 	}
 	pad(r.Context(), h.Clock, start, h.floor)
 	h.render(w, r, http.StatusOK, authviews.Message("Check your email",
