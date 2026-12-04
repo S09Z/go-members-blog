@@ -18,6 +18,7 @@ import (
 	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
 	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
+	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
 	"github.com/s09z/go-members-blog/internal/infrastructure/github"
 	"github.com/s09z/go-members-blog/internal/infrastructure/oauth"
 	member "github.com/s09z/go-members-blog/internal/member/domain"
@@ -74,10 +75,22 @@ func (f *fakeSessionCreator) CreateSessionFor(_ context.Context, memberID string
 	}, nil
 }
 
+// fakeSignOuter records the sign-ins it is asked to revoke.
+type fakeSignOuter struct {
+	signedOut []usecase.Tokens
+	err       error
+}
+
+func (f *fakeSignOuter) SignOut(_ context.Context, session, refresh string) error {
+	f.signedOut = append(f.signedOut, usecase.Tokens{Session: session, Refresh: refresh})
+	return f.err
+}
+
 type githubEnv struct {
 	fake     *githubfake.Server
 	accounts *linkedAccounts
 	sessions *fakeSessionCreator
+	previous *fakeSignOuter
 	mux      http.Handler
 }
 
@@ -90,17 +103,19 @@ func newGitHubEnv(t *testing.T) githubEnv {
 	client := github.NewClient("client-id", "client-secret", "https://blog.example")
 	client.BaseURL, client.APIBaseURL = srv.URL, srv.URL
 	accounts, sessions := &linkedAccounts{}, &fakeSessionCreator{}
+	previous := &fakeSignOuter{}
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewProviderHandler(usecase.ProviderGitHub, ProviderDeps{
 		Limiter:  fakeLimiter{allow: true},
 		Provider: client,
+		Previous: previous,
 		Service:  usecase.NewOAuthService(client, linkedMembers{}, accounts, directTx{}, nil, sessions),
 		Errors: httperr.New(l,
 			httperr.Mapping{Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest}),
 	})
 	mux := http.NewServeMux()
 	h.Register(mux)
-	return githubEnv{fake: fake, accounts: accounts, sessions: sessions, mux: mux}
+	return githubEnv{fake: fake, accounts: accounts, sessions: sessions, previous: previous, mux: mux}
 }
 
 func (e githubEnv) callback(query url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
@@ -212,7 +227,7 @@ func TestCallback_SetsSessionCookie(t *testing.T) {
 	query := url.Values{"state": {testState}, "code": {testCode}}
 	// A session cookie the browser already holds must not survive sign-in.
 	rec := e.callback(query, stateCookie(testState+"."+testVerifier),
-		&http.Cookie{Name: "session", Value: "planted-token"})
+		&http.Cookie{Name: middleware.SessionCookie, Value: "planted-token"})
 
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 		t.Fatalf("got %d to %q, want 303 to /", rec.Code, rec.Header().Get("Location"))
@@ -222,13 +237,13 @@ func TestCallback_SetsSessionCookie(t *testing.T) {
 	}
 	assertStateCleared(t, cookieNamed(t, rec, "oauth_github"))
 
-	c := cookieNamed(t, rec, "session")
+	c := cookieNamed(t, rec, middleware.SessionCookie)
 	maxAge := int(usecase.SessionTTL / time.Second)
 	if c.Value != "session-token-1" || c.Path != "/" || c.MaxAge != maxAge || c.Domain != "" ||
 		!c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("session cookie = %+v, want the new token, HttpOnly Secure Lax Path=/ MaxAge=%d", c, maxAge)
 	}
-	rc := cookieNamed(t, rec, "refresh")
+	rc := cookieNamed(t, rec, middleware.RefreshCookie)
 	maxAge = int(usecase.RefreshTTL / time.Second)
 	if rc.Value != "refresh-token-1" || rc.Path != "/" || rc.MaxAge != maxAge || rc.Domain != "" ||
 		!rc.HttpOnly || !rc.Secure || rc.SameSite != http.SameSiteLaxMode {

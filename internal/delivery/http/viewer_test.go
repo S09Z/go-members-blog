@@ -30,7 +30,7 @@ func TestViewer_FromSessionMiddleware(t *testing.T) {
 		got = ViewerFrom(r.Context())
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.AddCookie(&http.Cookie{Name: "session", Value: "t"})
+	req.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: "t"})
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	if got == nil || got.ID != "42" {
 		t.Fatalf("ViewerFrom = %v, want member 42", got)

@@ -15,6 +15,7 @@ import (
 	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
 	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
+	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
 	"github.com/s09z/go-members-blog/internal/infrastructure/clock"
 	"github.com/s09z/go-members-blog/internal/infrastructure/google"
 	googlefake "github.com/s09z/go-members-blog/test/fakes/google"
@@ -48,6 +49,7 @@ func newGoogleEnv(t *testing.T) googleEnv {
 	h := NewProviderHandler(usecase.ProviderGoogle, ProviderDeps{
 		Limiter:  fakeLimiter{allow: true},
 		Provider: client,
+		Previous: &fakeSignOuter{},
 		Service:  usecase.NewOAuthService(client, linkedMembers{}, &linkedAccounts{}, directTx{}, nil, sessions),
 		Errors: httperr.New(l,
 			httperr.Mapping{Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest}),
@@ -116,10 +118,10 @@ func TestGoogle_CallbackSetsSessionCookie(t *testing.T) {
 		t.Fatalf("got %d to %q, want 303 to /", rec.Code, rec.Header().Get("Location"))
 	}
 	assertStateCookie(t, cookieNamed(t, rec, "oauth_google"), "google", -1)
-	if got := cookieNamed(t, rec, "session").Value; got != "session-token-1" {
+	if got := cookieNamed(t, rec, middleware.SessionCookie).Value; got != "session-token-1" {
 		t.Fatalf("session cookie = %q", got)
 	}
-	if got := cookieNamed(t, rec, "refresh").Value; got != "refresh-token-1" {
+	if got := cookieNamed(t, rec, middleware.RefreshCookie).Value; got != "refresh-token-1" {
 		t.Fatalf("refresh cookie = %q", got)
 	}
 }

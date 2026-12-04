@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Opaque random tokens from `crypto/rand`, 32 bytes; store only `sha256(token)` in the database.
-- Cookies: `HttpOnly`, `Secure`, `SameSite=Lax`, name `session`, path `/`.
+- Cookies: `HttpOnly`, `Secure`, `SameSite=Lax`, name `session` (later renamed `__Host-session`), path `/`.
 - Passwords: argon2id via `golang.org/x/crypto/argon2`; never logged, never returned.
 - Breached-password check: HIBP range API with the first 5 hex chars of SHA-1, fail open with a logged warning.
 - Rate limits use the Plan 1 Postgres limiter (`internal/infrastructure/ratelimit`), keyed by client IP and, for sign-in, by normalized email as well.
@@ -362,7 +362,7 @@ git commit -m "feat(auth): SMTP and Resend mailer adapters"
 - Produces:
   - `middleware.Session(svc, cookieName) func(http.Handler) http.Handler` — loads member into context; clears cookie on invalid session.
   - `middleware.RateLimit(lim, rule Rule) func(http.Handler) http.Handler` where `Rule{Name string; Limit int; Window time.Duration; KeyFunc func(*http.Request) string}`. Returns 429 with `Retry-After`.
-  - Rule values: sign-in 10/15 min per IP and per normalized email; sign-up 5/hour per IP; reset request 5/hour per IP; verify resend 3/hour per IP.
+  - Rule values: sign-in 10/15 min per IP and per normalized email (the per-email limit was later changed to 100/hour); sign-up 5/hour per IP; reset request 5/hour per IP; verify resend 3/hour per IP.
 
 - [ ] **Step 1: Write the failing tests**
 

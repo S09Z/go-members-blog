@@ -140,6 +140,10 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		h.Errors.Render(w, r, err)
 		return
 	}
+	if err := signOutCookies(r, h.Service); err != nil { // the sign-in this one replaces
+		h.Errors.Render(w, r, err)
+		return
+	}
 	middleware.SetAuthCookies(w, tokens)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -149,6 +153,17 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 // same family, so the new ones are revoked too, and the clearing cookies below
 // follow the middleware's, which makes them the ones the browser keeps.
 func (h *Handler) signOut(w http.ResponseWriter, r *http.Request) {
+	if err := signOutCookies(r, h.Service); err != nil {
+		h.Errors.Render(w, r, err)
+		return
+	}
+	middleware.ClearAuthCookies(w)
+	http.Redirect(w, r, "/signin", http.StatusSeeOther)
+}
+
+// signOutCookies revokes the sign-in named by the request's cookies. A request
+// with neither cookie revokes nothing.
+func signOutCookies(r *http.Request, s SignOuter) error {
 	// A missing cookie is the same as an empty value.
 	var session, refresh string
 	if c, err := r.Cookie(middleware.SessionCookie); err == nil {
@@ -157,14 +172,10 @@ func (h *Handler) signOut(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(middleware.RefreshCookie); err == nil {
 		refresh = c.Value
 	}
-	if session != "" || refresh != "" {
-		if err := h.Service.SignOut(r.Context(), session, refresh); err != nil {
-			h.Errors.Render(w, r, err)
-			return
-		}
+	if session == "" && refresh == "" {
+		return nil
 	}
-	middleware.ClearAuthCookies(w)
-	http.Redirect(w, r, "/signin", http.StatusSeeOther)
+	return s.SignOut(r.Context(), session, refresh)
 }
 
 func (h *Handler) resetForm(w http.ResponseWriter, r *http.Request) {

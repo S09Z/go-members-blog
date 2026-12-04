@@ -140,8 +140,8 @@ func TestStatic_NeverRenews(t *testing.T) {
 	})
 	serve := func(method, path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, nil)
-		r.AddCookie(&http.Cookie{Name: "session", Value: "stale"})
-		r.AddCookie(&http.Cookie{Name: "refresh", Value: "r1"})
+		r.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: "stale"})
+		r.AddCookie(&http.Cookie{Name: middleware.RefreshCookie, Value: "r1"})
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		return rec
@@ -163,5 +163,38 @@ func TestStatic_NeverRenews(t *testing.T) {
 	rec := serve(http.MethodGet, "/")
 	if auth.refreshed != 1 || len(rec.Result().Cookies()) != 2 {
 		t.Fatalf("page: refreshed %d, cookies %d; want 1 and 2", auth.refreshed, len(rec.Result().Cookies()))
+	}
+}
+
+// Pages depend on who is asking, so nothing that passes the session middleware
+// may be stored. Static files and the health check keep their own caching.
+func TestRouter_CacheControl(t *testing.T) {
+	l := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := delivery.NewRouter(delivery.RouterDeps{
+		Logger: l, Errors: httperr.New(l), Modules: []delivery.Module{hello{}},
+		Health:  func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") },
+		Session: middleware.Session(&countingAuth{}),
+	})
+	tests := []struct {
+		name, path string
+		status     int
+		want       string
+	}{
+		{"page", "/hello", http.StatusOK, "no-store"},
+		{"unknown path", "/no/such/page", http.StatusNotFound, "no-store"},
+		{"static asset", "/static/app.css", http.StatusOK, "public, max-age=31536000, immutable"},
+		{"health check", "/healthz", http.StatusOK, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			if rec.Code != tt.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.status)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != tt.want {
+				t.Fatalf("Cache-Control = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

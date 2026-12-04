@@ -68,7 +68,7 @@ func newOAuthApp(t *testing.T) oauthApp {
 			service := authusecase.NewOAuthService(client, memberpg.NewMemberRepo(w.tx),
 				authpg.NewOAuthAccountRepo(w.tx), w.tx, a.clk, w.auth)
 			return authhttp.NewProviderHandler(name, authhttp.ProviderDeps{
-				Provider: client, Service: service, Errors: w.errs,
+				Provider: client, Service: service, Previous: w.auth, Errors: w.errs,
 				Limiter: ratelimit.NewPostgres(w.tx, a.clk),
 			})
 		}

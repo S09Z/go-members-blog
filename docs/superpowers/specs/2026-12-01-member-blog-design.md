@@ -154,16 +154,18 @@ they wrote each step, and the blog actually works end to end locally.
 
 ### Sessions
 - Random 32-byte session token in an `HttpOnly`, `Secure`, `SameSite=Lax`
-  cookie (HTTPS works locally through Caddy, so `Secure` is always on). The DB stores only a SHA-256 hash of the token.
+  cookie named `__Host-session` (HTTPS works locally through Caddy, so `Secure` is always on). The DB stores only a SHA-256 hash of the token.
 - Session middleware loads the member on each request into the request
   context. The session token expires after **15 minutes** of life. It is
   renewed with a refresh token, not by sliding.
 - **Refresh token:** random 32-byte token in an `HttpOnly`, `Secure`,
-  `SameSite=Lax` cookie named `refresh` with `Path=/`. The DB stores its
+  `SameSite=Lax` cookie named `__Host-refresh` with `Path=/`. The DB stores its
   SHA-256 hash with a 30-day expiry and a `family_id` (one per sign-in).
 - **Renewal:** there is no refresh endpoint. When a request has no live session
   but carries a refresh token, the session middleware renews it and serves the
   request as that member. Static assets and the health check never renew.
+- **Caching:** every response that goes through the session middleware carries
+  `Cache-Control: no-store`; static assets and the health check do not.
 - **Rotation:** each renewal issues a new session token and a new refresh token
   and marks the old refresh token used (atomically, so only one request wins).
 - **Grace period and reuse detection:** a used refresh token presented again
@@ -171,9 +173,11 @@ they wrote each step, and the blog actually works end to end locally.
   a new session token only. After that, reuse revokes every token in the family
   and the request continues signed out. The accepted risk: a stolen token
   replayed inside those 10 seconds obtains one 15-minute session.
-- Session ID rotates on sign-in. Sign-out finds the family from the refresh
-  token (used or not) and deletes its session and refresh rows. Password reset
-  deletes all of the member's sessions and refresh tokens.
+- Session ID rotates on sign-in, and a successful sign-in (password or
+  provider) revokes the sign-in the browser already had. Sign-out finds the
+  family from the refresh token (used or not) and deletes its session and
+  refresh rows. Password reset deletes all of the member's sessions and refresh
+  tokens.
 - CSRF: `SameSite=Lax` plus cross-origin request protection on every
   non-GET request (see Security libraries).
 
@@ -205,7 +209,8 @@ sends a `nonce` and checks it in the ID token.
   verify anyone. Unverified members can sign in but are not linked to OAuth
   accounts and cannot buy a plan until verified.
 - Password reset: same token mechanism, invalidates other sessions.
-- Basic sign-in rate limiting per IP + email (in-memory is fine locally).
+- Basic sign-in rate limiting: 10 per 15 minutes per IP plus 100 per hour per
+  account.
 
 ### Subscription (Stripe)
 1. `POST /billing/checkout` (signed-in, verified) — create/reuse Stripe
