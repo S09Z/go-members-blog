@@ -136,9 +136,13 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	if err != nil {
 		return nil, fmt.Errorf("build auth service: %w", err)
 	}
+	// Provider sign-in is off on Preview: preview URLs change per PR and a
+	// callback URL must be registered exactly.
+	providerSignIn := cfg.Env != "preview"
 	authHandler := authhttp.New(authhttp.Deps{
 		Service: authService, Errors: errs, Logger: logger,
 		Limiter: ratelimit.NewPostgres(tx, clk), Clock: clk, TrustProxy: cfg.TrustProxyHeaders,
+		ProviderSignIn: providerSignIn,
 	})
 
 	accountHandler := memberhttp.New(memberhttp.Deps{
@@ -158,9 +162,7 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	}
 
 	modules := []delivery.Module{posthttp.New(postService, errs), authHandler, accountHandler}
-	// Provider sign-in is off on Preview: preview URLs change per PR and a
-	// callback URL must be registered exactly. Unmounted routes answer 404.
-	if cfg.Env != "preview" {
+	if providerSignIn { // unmounted routes answer 404
 		accounts := authpg.NewOAuthAccountRepo(tx)
 		signIn := func(name string, client oauthClient) delivery.Module {
 			service := authusecase.NewOAuthService(client, members, accounts, tx, clk, authService)

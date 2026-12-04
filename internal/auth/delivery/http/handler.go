@@ -37,6 +37,9 @@ type Deps struct {
 	Limiter    middleware.Limiter
 	Clock      Clock
 	TrustProxy bool
+	// ProviderSignIn shows the provider links on the sign-in and sign-up
+	// pages. Set it only where the provider routes are mounted.
+	ProviderSignIn bool
 }
 
 // Handler serves the sign-up, verify, sign-in, sign-out and reset pages.
@@ -75,19 +78,19 @@ func (h *Handler) limited(fn http.HandlerFunc, rules ...middleware.Rule) http.Ha
 }
 
 func (h *Handler) signUpForm(w http.ResponseWriter, r *http.Request) {
-	h.render(w, r, http.StatusOK, authviews.SignUp(authviews.FormData{}, delivery.ViewerFrom(r.Context())))
+	h.render(w, r, http.StatusOK, authviews.SignUp(authviews.FormData{}, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 }
 
 func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 	start := h.Clock.Now()
 	c := readCredentials(r)
 	if f, ok := c.check(); !ok {
-		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context())))
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 		return
 	}
 	err := h.Service.SignUp(r.Context(), c.email, c.password)
 	if f, ok := signUpProblem(c, err); err != nil && ok {
-		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context())))
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 		return
 	}
 	if err != nil {
@@ -117,20 +120,20 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) signInForm(w http.ResponseWriter, r *http.Request) {
-	h.render(w, r, http.StatusOK, authviews.SignIn(authviews.FormData{}, delivery.ViewerFrom(r.Context())))
+	h.render(w, r, http.StatusOK, authviews.SignIn(authviews.FormData{}, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 }
 
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	c := readCredentials(r)
 	if f, ok := c.check(); !ok {
-		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignIn(f, delivery.ViewerFrom(r.Context())))
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignIn(f, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 		return
 	}
 	tokens, err := h.Service.SignIn(r.Context(), c.email, c.password)
 	if errors.Is(err, authdomain.ErrInvalidCredentials) {
 		// One message for an unknown email and a wrong password.
 		f := authviews.FormData{Email: c.email, FormError: msgBadCredentials}
-		h.render(w, r, http.StatusUnauthorized, authviews.SignIn(f, delivery.ViewerFrom(r.Context())))
+		h.render(w, r, http.StatusUnauthorized, authviews.SignIn(f, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 		return
 	}
 	if err != nil {

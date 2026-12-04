@@ -96,6 +96,33 @@ func TestProviders_NotFoundOnPreview(t *testing.T) {
 	}
 }
 
+func TestProviderLinks_ShownOnlyWhereProvidersAreMounted(t *testing.T) {
+	tests := []struct {
+		env   string
+		shown bool
+	}{
+		{"development", true},
+		{"production", true},
+		{"preview", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.env, func(t *testing.T) {
+			h, _ := testHandlerWith(t, oauthConfig(tt.env))
+			for _, page := range []string{"/signin", "/signup"} {
+				rec := get(h, page)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("GET %s = %d, want 200", page, rec.Code)
+				}
+				for _, href := range []string{`href="/auth/github"`, `href="/auth/google"`} {
+					if got := strings.Contains(rec.Body.String(), href); got != tt.shown {
+						t.Errorf("GET %s contains %s = %v, want %v", page, href, got, tt.shown)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestProviders_MountedOutsidePreview(t *testing.T) {
 	providers := []struct{ name, authorize string }{
 		{"github", "https://github.com/login/oauth/authorize"},

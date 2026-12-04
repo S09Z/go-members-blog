@@ -15,7 +15,7 @@ import (
 )
 
 // SignUp renders the sign-up form.
-func SignUp(f FormData, viewer *memberdomain.Member) templ.Component {
+func SignUp(f FormData, viewer *memberdomain.Member, providerSignIn bool) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -60,7 +60,15 @@ func SignUp(f FormData, viewer *memberdomain.Member) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<p class=\"text-sm text-neutral-600\">At least 12 characters. A passphrase works well.</p><button type=\"submit\" class=\"underline\">Create account</button></form><p class=\"mt-6 text-sm\"><a href=\"/signin\" class=\"underline\">Already have an account? Sign in</a></p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<p class=\"text-sm text-neutral-600\">At least 12 characters. A passphrase works well.</p><button type=\"submit\" class=\"underline\">Create account</button></form>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = providerLinks(providerSignIn).Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<p class=\"mt-6 text-sm\"><a href=\"/signin\" class=\"underline\">Already have an account? Sign in</a></p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

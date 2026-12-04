@@ -74,16 +74,23 @@ type env struct {
 
 func newEnv(t *testing.T, allow bool) env {
 	t.Helper()
+	return newEnvWith(t, allow, func(*Deps) {})
+}
+
+func newEnvWith(t *testing.T, allow bool, configure func(*Deps)) env {
+	t.Helper()
 	svc := &fakeService{signInTokens: usecase.Tokens{Session: "raw-session-token", Refresh: "raw-refresh-token"}}
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	errs := httperr.New(l,
 		httperr.Mapping{Err: authdomain.ErrTokenInvalid, Status: http.StatusBadRequest},
 		httperr.Mapping{Err: authdomain.ErrTokenUsed, Status: http.StatusBadRequest},
 	)
-	h := New(Deps{
+	deps := Deps{
 		Service: svc, Errors: errs, Logger: l, Limiter: fakeLimiter{allow: allow},
 		Clock: &fixedClock{t: time.Unix(0, 0)},
-	})
+	}
+	configure(&deps)
+	h := New(deps)
 	h.floor = 0
 	mux := http.NewServeMux()
 	h.Register(mux)
