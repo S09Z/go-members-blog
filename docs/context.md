@@ -27,7 +27,7 @@ English).
 |---|---|
 | Language / web | Go ≥ 1.25, stdlib `net/http`, templ, htmx. No framework |
 | Data | PostgreSQL 17, pgx, sqlc, goose. Neon in production |
-| CSS | Tailwind v4 standalone CLI (generated CSS committed). Visual design is **frozen**: plain, minimal pages until a design is chosen |
+| CSS | Tailwind v4 standalone CLI (generated CSS committed). Visual design: adopt only the **look** of the owner's mockups, after Plan 4; plain, minimal pages until then (decided 2026-12-01) |
 | Architecture | Clean Architecture per feature: domain → usecase → repository / delivery; shared adapters in `infrastructure`; depguard enforces layers |
 | Sign-in | Hand-written GitHub and Google OAuth (state + PKCE, no oauth2 lib) + email/password (argon2id, verify email, reset). Sessions: 15-min session token renewed by a rotating refresh token (30 days, reuse detection). Link accounts on shared **verified** email. Passkeys = phase 2 |
 | Subscription | Free + one monthly Paid plan, Stripe **test mode**. Access granted only by verified webhooks |
@@ -47,9 +47,9 @@ English).
 - [x] Plan 2 — Email + password auth: built and reviewed on branch
       `feat/email-password-auth` (commits ad71f08..7d9a93c)
       Verification: integration flow test passes with `TEST_DATABASE_URL`; `make lint`
-      0 issues; `make check-generated` passes; `make vuln` **FAILS** on 31 Go
-      standard-library vulnerabilities fixed in go1.26.9–1.26.11 (project pins go1.26.0;
-      toolchain bump is an owner decision). **Not yet merged to main or deployed**; the
+      0 issues; `make check-generated` passes; `make vuln` passes since PR #21 moved
+      `go.mod` from go1.26.0 to 1.26.11 (re-run on `development` 2026-12-01: no
+      vulnerabilities found). **Not yet merged to main or deployed**; the
       owner to-do list below is still open.
 - [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–5 built (GitHub routes not
       mounted until Task 6)
@@ -90,13 +90,58 @@ auth and billing plans (2–4).
   - Decided 2026-12-01: `GET /verify` only shows a confirm page; `POST /verify`
     uses the token. Still possible: someone who presses the button for an account
     they did not create activates it with its creator's password.
-  - Go toolchain: bump go.mod to a go1.26.x that fixes the stdlib
-    vulnerabilities (affects CI and Vercel).
   - SMTP mail driver is accepted when `APP_ENV=production`; decide whether to
     reject it.
   - Deferred minors are listed in
     `.superpowers/sdd/2026-12-01-02-email-password-auth/progress.md` (not
     committed; keep as reference only).
+
+## Design reference (look only)
+
+The owner's mockups are in `resource/` at the root of the main checkout
+(git-ignored, so absent from new worktrees; never commit it). Reviewed and
+decided 2026-12-01: **adopt the look only** (colour tokens, typography,
+components, layout). Scope and behaviour follow the spec. The restyle starts
+after Plan 4 ships; its plan is not written yet.
+
+Contents: `design.md` (tokens, components, pages, tiers), `README.md`,
+`index.html`, `gallery.html`, `post.html`, `login.html`, `membership.html`,
+`assets/`, and `build/build.py`, which generates the five pages (edit it, not
+the HTML). The look is a dark photo blog and gallery: gold accent, top bar plus
+sidebar shell.
+
+Where the mockups differ from the spec, the spec wins:
+
+| Topic | Mockups assume | What we build |
+|---|---|---|
+| Subject | Photo journal and gallery | Unchanged: subscription fatigue, rebuilding paid apps |
+| Tiers | Visitor, Reader (free), Member, Patron; monthly and yearly; USD | Free + one monthly Paid plan; no Patron, no yearly |
+| Wording | "Member" and "Members only" mean paying | Member = any signed-in person; UI labels must tell `members` (free sign-in) from `paid` |
+| Sign-in | Email + password and an emailed sign-in link; no GitHub button | GitHub OAuth (plus Google in the Plan 3 branches) + email + password, with OAuth buttons; no sign-in link |
+| Sign-up | Name field; newsletter box pre-ticked | Form takes email + password; newsletter opt-in on the account page with recorded consent |
+| Newsletter | Anonymous email form on posts; free accounts get new stories | Members only, verified email, opt-in; no anonymous form |
+| New features | Gallery, categories, collections, private galleries, full-resolution downloads, saved items, search, share, about, contact, RSS, early access | None for now; leave out their menu items and controls |
+| Post data | Category, hero image, caption, camera, location, author, reading time, related posts | Unchanged: `title`, `slug`, `date`, `access`, optional `excerpt` |
+| Gating | Locked content blurred or hidden in CSS, "Preview as" switch in `localStorage` | Server-side only: gated viewers receive the excerpt, never the body |
+
+Pages in the spec or app with no mockup, to be styled from the same tokens and
+components: account (billing portal, newsletter toggle, linked accounts),
+account deletion, email verification, password reset, Checkout "processing",
+unsubscribe, privacy policy, errors, journal index, and the signed-in header.
+
+For the restyle plan: the mockup code depends on things the app does not allow
+or have.
+
+- Tailwind Play CDN with a v3 `tailwind.config` (and `npx` in the README). The
+  app uses the v4 standalone CLI, no Node; tokens would move to CSS `@theme`.
+- Google Fonts (Inter, Montserrat, Unbounded). The CSP blocks them: self-host
+  with `go:embed` or change the CSP (still undecided).
+- Inline `style` attributes: blocked by `style-src 'self'`.
+- No image files; CSS gradients stand in for every photo.
+- Forms have no `action`; `assets/app.js` only fakes behaviour in the browser
+  (preview mode, filters, billing toggle, auth tabs).
+- `design.md` and `README.md` suggest Ghost or Next.js + Supabase. That
+  contradicts the stack and the hand-written auth goal.
 
 ## Domain glossary
 

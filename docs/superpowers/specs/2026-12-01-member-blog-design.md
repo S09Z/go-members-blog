@@ -36,8 +36,9 @@ they wrote each step, and the blog actually works end to end locally.
 
 ## Non-goals
 
-- Visual design. The design is frozen; pages use plain, minimal HTML/CSS
-  until a design is chosen later. Templates should be easy to restyle.
+- Features from the design mockups: only their look is adopted, after Plan 4.
+  Until then pages use plain, minimal HTML/CSS; templates should be easy to
+  restyle.
 - Multiple paid tiers, annual plans, coupons, trials, taxes.
 - An admin web UI for writing posts (posts are Markdown files, see below).
 - Scaling beyond a personal blog (multi-region, queues, high-volume email).
@@ -508,4 +509,5 @@ CI), so the architecture can't drift silently.
 | Standards and process | Changed: **ASVS Level 2** for auth, session and OAuth chapters |
 | Architecture | Changed: **full Clean Architecture** (domain / usecase / repository / delivery per feature) |
 | Owner's Go level | Comfortable — plan stays concise, explanations focus on OAuth, sessions and Stripe |
+| Visual design | Changed: adopt the **look only** of the owner's mockups, after Plan 4; scope and behaviour follow this spec |
 
