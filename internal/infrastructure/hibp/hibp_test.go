@@ -2,9 +2,13 @@ package hibp_test
 
 import (
 	"context"
+	"crypto/sha1" //nolint:gosec // HIBP's range API is defined over SHA-1.
+	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -93,5 +97,62 @@ func TestBreachChecker_NonOKStatus(t *testing.T) {
 	breached, err := hibp.New(srv.URL+"/range/").IsBreached(context.Background(), "password")
 	if err == nil || breached {
 		t.Fatalf("IsBreached = %v, %v; want false, error", breached, err)
+	}
+}
+
+func TestBreachChecker_ErrorsOmitHashPrefix(t *testing.T) {
+	const password = "correct horse battery staple"
+	sum := sha1.Sum([]byte(password)) //nolint:gosec // see import comment
+	hashPrefix := hex.EncodeToString(sum[:])[:5]
+
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// A redirect whose Location cannot be parsed and echoes the request path,
+	// in both cases; net/http quotes it in the error.
+	badRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://x:bad"+r.URL.Path+strings.ToLower(r.URL.Path))
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(badRedirect.Close)
+
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		baseURL string
+		wantIs  error
+		wantMsg string
+		// serverPath: the message quotes server-sent text that holds "/range/".
+		serverPath bool
+	}{
+		{"unreachable server", context.Background(), closed.URL + "/range/", syscall.ECONNREFUSED, "connection refused", false},
+		{"cancelled context", cancelled, closed.URL + "/range/", context.Canceled, "context canceled", false},
+		{"unparsable base URL", context.Background(), "://bad/range/", nil, "missing protocol scheme", false},
+		{"bad port in base URL without path", context.Background(), "http://example.invalid:abc", nil, "invalid port", false},
+		{"unparsable redirect location", context.Background(), badRedirect.URL + "/range/", nil, "failed to parse Location header", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			breached, err := hibp.New(tt.baseURL).IsBreached(tt.ctx, password)
+			if err == nil || breached {
+				t.Fatalf("IsBreached = %v, %v; want false, error", breached, err)
+			}
+			msg := err.Error()
+			if strings.Contains(strings.ToLower(msg), hashPrefix) {
+				t.Errorf("error %q contains the hash prefix %q", msg, hashPrefix)
+			}
+			if !tt.serverPath && strings.Contains(msg, "/range/") {
+				t.Errorf("error %q contains the request URL", msg)
+			}
+			if !strings.Contains(msg, tt.wantMsg) {
+				t.Errorf("error %q; want cause %q", msg, tt.wantMsg)
+			}
+			if tt.wantIs != nil && !errors.Is(err, tt.wantIs) {
+				t.Errorf("errors.Is(%v, %v) = false; want true", err, tt.wantIs)
+			}
+		})
 	}
 }
