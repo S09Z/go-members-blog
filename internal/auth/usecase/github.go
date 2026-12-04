@@ -1,0 +1,43 @@
+package usecase
+
+import (
+	"context"
+	"crypto/subtle"
+	"fmt"
+
+	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
+)
+
+// GitHubProvider trades an authorization code for an access token.
+type GitHubProvider interface {
+	Exchange(ctx context.Context, code, verifier string) (accessToken string, err error)
+}
+
+// GitHubService owns the decisions of the GitHub sign-in flow.
+type GitHubService struct {
+	provider GitHubProvider
+}
+
+// NewGitHubService builds a GitHubService.
+func NewGitHubService(provider GitHubProvider) *GitHubService {
+	return &GitHubService{provider: provider}
+}
+
+// FinishGitHub validates a callback and exchanges its code. state comes from the
+// query and cookieState from the browser's cookie; unless they match, nothing
+// is sent to the provider and ErrOAuthCallback is returned.
+//
+// For now it only returns the access token. Profile fetch, account linking and
+// session creation are added by later plan tasks.
+func (s *GitHubService) FinishGitHub(ctx context.Context, state, cookieState, code, verifier string) (string, error) {
+	// The empty check matters: two empty strings compare as equal.
+	if cookieState == "" || subtle.ConstantTimeCompare([]byte(state), []byte(cookieState)) != 1 ||
+		code == "" || verifier == "" {
+		return "", authdomain.ErrOAuthCallback
+	}
+	token, err := s.provider.Exchange(ctx, code, verifier)
+	if err != nil {
+		return "", fmt.Errorf("exchange github code: %w", err)
+	}
+	return token, nil
+}
