@@ -22,7 +22,13 @@ type RefreshToken struct {
 	MemberID  string
 	ExpiresAt time.Time
 	CreatedAt time.Time
-	UsedAt    *time.Time // the first use
+	UsedAt    *time.Time // the latest rotation
+	// SuccessorHash names the token that last replaced this one. It is empty for
+	// an unused token, and for one used before successors were recorded.
+	SuccessorHash []byte
+	// SupersededAt is set when the token was replaced without ever being
+	// presented. Presenting it afterwards is evidence of theft.
+	SupersededAt *time.Time
 }
 
 // Purpose says what an email token may be used for.

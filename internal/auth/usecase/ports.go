@@ -16,13 +16,15 @@ import (
 const (
 	VerifyTokenTTL = 24 * time.Hour
 	ResetTokenTTL  = 30 * time.Minute
-	// SessionTTL is the whole life of a session: using it does not extend it.
+	// SessionTTL is the longest life of a session: using it does not extend it.
 	SessionTTL = 15 * time.Minute
-	// RefreshTTL runs from the issue of each refresh token.
+	// RefreshTTL is the longest a sign-in lasts. It runs from the sign-in:
+	// renewals pass its end on to the tokens they issue, and no session outlives
+	// it.
 	RefreshTTL = 30 * 24 * time.Hour
-	// ReuseGrace is how long after its first use a refresh token still renews a
-	// session, for requests the browser sent at the same moment. Later use is
-	// treated as theft.
+	// ReuseGrace is how long after its latest rotation a refresh token still
+	// renews a session, for requests the browser sent at the same moment. Later
+	// use is a lost response or theft; Refresh tells them apart.
 	ReuseGrace = 10 * time.Second
 )
 
@@ -101,6 +103,14 @@ type RefreshTokenRepository interface {
 	// MarkUsed records the first use of an unused, unexpired token; for any
 	// other it returns authdomain.ErrSessionNotFound.
 	MarkUsed(ctx context.Context, hash []byte, at time.Time) error
+	// SetSuccessor records which token replaced a used one, and moves its time
+	// of use to at; for a token that is unused or superseded it returns
+	// authdomain.ErrSessionNotFound.
+	SetSuccessor(ctx context.Context, hash, successor []byte, at time.Time) error
+	// Supersede marks an unused token as replaced without having been presented;
+	// for a token that is used or already superseded it returns
+	// authdomain.ErrSessionNotFound.
+	Supersede(ctx context.Context, hash []byte, at time.Time) error
 	DeleteFamily(ctx context.Context, familyID uuid.UUID) error
 	DeleteAllForMember(ctx context.Context, memberID uuid.UUID) error
 }

@@ -157,8 +157,8 @@ func TestRefresh_RotatesToken(t *testing.T) {
 		t.Fatalf("old token used at %v, want now", used)
 	}
 	next := e.refreshRow(t, r.Tokens.Refresh)
-	if next.FamilyID != family || next.UsedAt != nil || !next.ExpiresAt.Equal(e.clock.t.Add(RefreshTTL)) {
-		t.Fatalf("new token %+v, want family %q, unused, 30 days from now", next, family)
+	if next.FamilyID != family || next.UsedAt != nil || !next.ExpiresAt.Equal(e.refreshRow(t, tok.Refresh).ExpiresAt) {
+		t.Fatalf("new token %+v, want family %q, unused, the sign-in's expiry", next, family)
 	}
 	if m, err := e.svc.Authenticate(context.Background(), r.Tokens.Session); err != nil || m.Email != "a@x.com" {
 		t.Fatalf("new session: %q, %v", m.Email, err)
@@ -182,6 +182,7 @@ func TestRefresh_ReuseRevokesFamily(t *testing.T) {
 	other := e.signIn(t, "a@x.com") // another family of the same member
 	family := e.refreshRow(t, tok.Refresh).FamilyID
 	r := e.mustRefresh(t, tok.Refresh)
+	latest := e.mustRefresh(t, r.Tokens.Refresh) // the successor arrived and was used
 	e.clock.t = e.clock.t.Add(11 * time.Second)
 
 	e.wantNoRefresh(t, tok.Refresh)
@@ -195,6 +196,8 @@ func TestRefresh_ReuseRevokesFamily(t *testing.T) {
 	e.wantNoSession(t, tok.Session)
 	e.wantNoSession(t, r.Tokens.Session)
 	e.wantNoRefresh(t, r.Tokens.Refresh)
+	e.wantNoSession(t, latest.Tokens.Session)
+	e.wantNoRefresh(t, latest.Tokens.Refresh)
 	if _, err := e.svc.Authenticate(context.Background(), other.Session); err != nil {
 		t.Fatalf("another family's session was revoked: %v", err)
 	}
@@ -230,6 +233,8 @@ func TestRefresh_ParallelUseWithinGrace(t *testing.T) {
 	if used := e.refreshRow(t, tok.Refresh).UsedAt; used == nil || !used.Equal(usedAt) {
 		t.Fatalf("used at %v, want the first use %v", used, usedAt)
 	}
+	// Once the successor has been used, a later use of the old token is theft.
+	e.mustRefresh(t, first.Tokens.Refresh)
 	e.clock.t = usedAt.Add(11 * time.Second)
 	e.wantNoRefresh(t, tok.Refresh)
 }
@@ -247,7 +252,8 @@ func TestRefresh_GraceBoundary(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e, tok := signedIn(t)
 			family := e.refreshRow(t, tok.Refresh).FamilyID
-			e.mustRefresh(t, tok.Refresh)
+			first := e.mustRefresh(t, tok.Refresh)
+			e.mustRefresh(t, first.Tokens.Refresh) // so that later use is theft
 			e.clock.t = e.clock.t.Add(tt.after)
 
 			if tt.renews {
