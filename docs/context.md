@@ -51,10 +51,15 @@ English).
       standard-library vulnerabilities fixed in go1.26.9–1.26.11 (project pins go1.26.0;
       toolchain bump is an owner decision). **Not yet merged to main or deployed**; the
       owner to-do list below is still open.
-- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–8 built (GitHub and Google
+- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–9 built (GitHub and Google
       sign-in create a session; their routes are not mounted when
       `APP_ENV=preview`; sessions last 15 minutes and the session middleware
-      renews them with a rotating refresh token, migration 00004)
+      renews them with a rotating refresh token, migration 00004; both
+      callbacks share a limit of 10 per 15 minutes per IP; end-to-end tests
+      run against fake providers and ASVS rows are in
+      `docs/security/asvs.md`). Not tried against real Google. Owner decision
+      pending: whether Google linking should trust `email_verified` for any
+      email domain
 - [ ] Plans 4–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the

@@ -92,6 +92,7 @@ func newGitHubEnv(t *testing.T) githubEnv {
 	accounts, sessions := &linkedAccounts{}, &fakeSessionCreator{}
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewProviderHandler(usecase.ProviderGitHub, ProviderDeps{
+		Limiter:  fakeLimiter{allow: true},
 		Provider: client,
 		Service:  usecase.NewOAuthService(client, linkedMembers{}, accounts, directTx{}, nil, sessions),
 		Errors: httperr.New(l,

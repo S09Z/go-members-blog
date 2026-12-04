@@ -195,3 +195,36 @@ func TestErrorMappings_OAuthSignInPages(t *testing.T) {
 		})
 	}
 }
+
+func TestProviders_CallbacksRateLimitedPerClientIP(t *testing.T) {
+	cfg := oauthConfig("production")
+	cfg.TrustProxyHeaders = true
+	h, _ := testHandlerWith(t, cfg)
+	// Callbacks without a state cookie are rejected before any provider call.
+	callback := func(ip, provider string) int {
+		r := httptest.NewRequest(http.MethodGet, "/auth/"+provider+"/callback?state=s&code=c", nil)
+		r.Header.Set("X-Forwarded-For", ip)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Code
+	}
+
+	// The real clock may start a new window midway, so allow up to 21 requests;
+	// the first ten are never limited.
+	providers := []string{"github", "google"}
+	limited := false
+	for i := 0; i < 21 && !limited; i++ {
+		switch code := callback("203.0.113.1", providers[i%2]); {
+		case code == http.StatusTooManyRequests && i >= 10:
+			limited = true
+		case code != http.StatusBadRequest:
+			t.Fatalf("callback %d = %d", i+1, code)
+		}
+	}
+	if !limited {
+		t.Fatal("callbacks are never rate limited")
+	}
+	if code := callback("203.0.113.2", "github"); code != http.StatusBadRequest {
+		t.Fatalf("callback from another address = %d, want 400", code)
+	}
+}

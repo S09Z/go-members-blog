@@ -168,6 +168,7 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 			service := authusecase.NewOAuthService(client, members, accounts, tx, clk, authService)
 			return authhttp.NewProviderHandler(name, authhttp.ProviderDeps{
 				Provider: client, Service: service, Errors: errs,
+				Limiter: ratelimit.NewPostgres(tx, clk), TrustProxy: cfg.TrustProxyHeaders,
 			})
 		}
 		modules = append(modules,

@@ -60,8 +60,23 @@ type app struct {
 
 func newApp(t *testing.T, mailer *mail.Fake, clk authusecase.Clock, passwords authusecase.PasswordHasher) app {
 	t.Helper()
+	return newAppWith(t, mailer, clk, passwords, io.Discard)
+}
+
+// wiring is what an extra module of newAppWith is built from.
+type wiring struct {
+	tx   *db.TxManager
+	auth *authusecase.Service
+	errs *httperr.Renderer
+}
+
+// newAppWith is newApp with the log destination chosen and more modules mounted.
+func newAppWith(t *testing.T, mailer *mail.Fake, clk authusecase.Clock, passwords authusecase.PasswordHasher,
+	logs io.Writer, extra ...func(wiring) delivery.Module,
+) app {
+	t.Helper()
 	pool := db.NewTestDB(t)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.NewTextHandler(logs, nil))
 
 	posts, err := embedfs.New(content.Posts)
 	if err != nil {
@@ -72,6 +87,9 @@ func newApp(t *testing.T, mailer *mail.Fake, clk authusecase.Clock, passwords au
 		httperr.Mapping{Err: authdomain.ErrTokenInvalid, Status: http.StatusBadRequest},
 		httperr.Mapping{Err: authdomain.ErrTokenUsed, Status: http.StatusBadRequest},
 		httperr.Mapping{Err: authdomain.ErrTokenExpired, Status: http.StatusBadRequest},
+		httperr.Mapping{Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest},
+		httperr.Mapping{Err: authdomain.ErrOAuthNoVerifiedEmail, Status: http.StatusForbidden},
+		httperr.Mapping{Err: authdomain.ErrOAuthEmailUnverified, Status: http.StatusForbidden},
 	)
 	tx := db.NewTxManager(pool)
 	svc, err := authusecase.NewService(
@@ -87,9 +105,13 @@ func newApp(t *testing.T, mailer *mail.Fake, clk authusecase.Clock, passwords au
 	accountHandler := memberhttp.New(memberhttp.Deps{
 		Service: svc, Errors: errs, Logger: logger, Limiter: ratelimit.NewPostgres(tx, clk),
 	})
+	modules := []delivery.Module{posthttp.New(postusecase.NewService(posts), errs), authHandler, accountHandler}
+	for _, build := range extra {
+		modules = append(modules, build(wiring{tx: tx, auth: svc, errs: errs}))
+	}
 	router := delivery.NewRouter(delivery.RouterDeps{
 		Logger: logger, Errors: errs,
-		Modules: []delivery.Module{posthttp.New(postusecase.NewService(posts), errs), authHandler, accountHandler},
+		Modules: modules,
 		Health:  func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") },
 		Session: middleware.Session(svc),
 	})

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/s09z/go-members-blog/internal/auth/usecase"
+	delivery "github.com/s09z/go-members-blog/internal/delivery/http"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
 	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
 )
@@ -28,6 +29,10 @@ type ProviderDeps struct {
 	Provider ProviderStarter
 	Service  SignInFinisher
 	Errors   *httperr.Renderer
+	// Limiter rate limits the callback and is required: without one every
+	// callback fails.
+	Limiter    middleware.Limiter
+	TrustProxy bool
 }
 
 // ProviderHandler serves the sign-in start and callback routes of one OAuth
@@ -44,10 +49,12 @@ func NewProviderHandler(provider string, d ProviderDeps) *ProviderHandler {
 	return &ProviderHandler{ProviderDeps: d, name: provider}
 }
 
-// Register mounts the provider's routes.
+// Register mounts the provider's routes. Only the callback is rate limited: a
+// limited request is answered before the use case or the provider is reached.
 func (h *ProviderHandler) Register(mux *http.ServeMux) {
+	limit := middleware.RateLimit(h.Limiter, delivery.GitHubCallbackRule(h.TrustProxy))
 	mux.HandleFunc("GET /auth/"+h.name, h.start)
-	mux.HandleFunc("GET /auth/"+h.name+"/callback", h.callback)
+	mux.Handle("GET /auth/"+h.name+"/callback", limit(http.HandlerFunc(h.callback)))
 }
 
 func (h *ProviderHandler) start(w http.ResponseWriter, r *http.Request) {

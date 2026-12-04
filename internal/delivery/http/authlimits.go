@@ -63,6 +63,13 @@ func VerifyResendRule(trustProxy bool) middleware.Rule {
 	return ipRule("resend-ip", 3, time.Hour, trustProxy)
 }
 
+// GitHubCallbackRule limits OAuth callbacks to 10 per 15 minutes per client IP.
+// Despite its name it covers every provider's callback, and they share one
+// bucket; each allowed callback may call the provider.
+func GitHubCallbackRule(trustProxy bool) middleware.Rule {
+	return ipRule("oauth-callback-ip", 10, 15*time.Minute, trustProxy)
+}
+
 // SignInEmailRule limits sign-in attempts to 10 per 15 minutes per account,
 // keyed on the SHA-256 of the normalized email so the raw address never
 // reaches the limiter table. An email that fails normalization is keyed on the

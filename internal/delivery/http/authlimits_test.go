@@ -31,6 +31,10 @@ func TestRules_Values(t *testing.T) {
 		{func(b bool) (string, int, time.Duration) { r := ResetConfirmRule(b); return r.Name, r.Limit, r.Window }, "reset-confirm-ip", 10, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := VerifyConfirmRule(b); return r.Name, r.Limit, r.Window }, "verify-confirm-ip", 10, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := VerifyResendRule(b); return r.Name, r.Limit, r.Window }, "resend-ip", 3, time.Hour},
+		{func(b bool) (string, int, time.Duration) {
+			r := GitHubCallbackRule(b)
+			return r.Name, r.Limit, r.Window
+		}, "oauth-callback-ip", 10, 15 * time.Minute},
 	}
 	for _, tt := range tests {
 		n, l, w := tt.rule(false)
