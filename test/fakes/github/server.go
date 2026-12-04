@@ -7,22 +7,47 @@ import (
 	"sync"
 )
 
-// Server answers the token exchange. Set the fields before serving requests.
+// Email is one entry of GET /user/emails.
+type Email struct {
+	Email    string `json:"email"`
+	Primary  bool   `json:"primary"`
+	Verified bool   `json:"verified"`
+}
+
+// Server answers the token exchange and the profile calls. Set the fields
+// before serving requests.
 type Server struct {
-	Code     string // the only authorization code accepted, and only once
-	Verifier string // the PKCE verifier that must accompany Code
-	Token    string // the access token returned for that pair
+	Code     string  // the only authorization code accepted, and only once
+	Verifier string  // the PKCE verifier that must accompany Code
+	Token    string  // the access token returned for that pair
+	UserID   int64   // the id returned by GET /user
+	Emails   []Email // the list returned by GET /user/emails
 
 	mu       sync.Mutex
 	requests int
 	used     bool
 }
 
-// Handler serves POST /login/oauth/access_token.
+// Handler serves POST /login/oauth/access_token, GET /user and
+// GET /user/emails.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login/oauth/access_token", s.accessToken)
+	mux.HandleFunc("GET /user", s.api(func() any { return map[string]int64{"id": s.UserID} }))
+	mux.HandleFunc("GET /user/emails", s.api(func() any { return s.Emails }))
 	return mux
+}
+
+// api answers a REST API call, but only for the bearer token it issues.
+func (s *Server) api(body func() any) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+s.Token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body())
+	}
 }
 
 // TokenRequests reports how many token exchanges were attempted.

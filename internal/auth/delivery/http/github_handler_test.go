@@ -39,7 +39,8 @@ func newGitHubEnv(t *testing.T) githubEnv {
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewGitHubHandler(GitHubDeps{
 		Provider: client,
-		Service:  usecase.NewGitHubService(client),
+		// The callback does not link accounts yet, so it needs no storage.
+		Service: usecase.NewGitHubService(client, nil, nil, nil, nil),
 		Errors: httperr.New(l,
 			httperr.Mapping{Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest}),
 	})

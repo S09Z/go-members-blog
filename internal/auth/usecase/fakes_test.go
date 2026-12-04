@@ -129,6 +129,38 @@ func opName(n string, ctx context.Context) string {
 	return n
 }
 
+type fakeOAuthAccounts struct {
+	rows      map[string]uuid.UUID // key: provider + "/" + provider user id
+	ops       []string
+	lookupErr error
+	createErr error
+}
+
+func newFakeOAuthAccounts() *fakeOAuthAccounts {
+	return &fakeOAuthAccounts{rows: map[string]uuid.UUID{}}
+}
+
+func (f *fakeOAuthAccounts) MemberID(ctx context.Context, provider, userID string) (uuid.UUID, error) {
+	f.ops = append(f.ops, opName("MemberID", ctx))
+	if f.lookupErr != nil {
+		return uuid.Nil, f.lookupErr
+	}
+	id, ok := f.rows[provider+"/"+userID]
+	if !ok {
+		return uuid.Nil, authdomain.ErrOAuthAccountNotFound
+	}
+	return id, nil
+}
+
+func (f *fakeOAuthAccounts) Create(ctx context.Context, id uuid.UUID, provider, userID string) error {
+	f.ops = append(f.ops, opName("Create", ctx))
+	if f.createErr != nil {
+		return f.createErr
+	}
+	f.rows[provider+"/"+userID] = id
+	return nil
+}
+
 type fakeSessions struct {
 	rows map[string]authdomain.Session // key: string(hash)
 	ops  []string

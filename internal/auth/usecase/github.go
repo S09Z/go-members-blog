@@ -8,19 +8,36 @@ import (
 	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
 )
 
-// GitHubProvider trades an authorization code for an access token.
+// GitHubProfile is what sign-in needs to know about a GitHub account.
+type GitHubProfile struct {
+	ProviderUserID string // GitHub's numeric user id; it survives renames
+	// PrimaryVerifiedEmail is empty, and PrimaryVerified false, unless the
+	// account's primary address is verified by GitHub.
+	PrimaryVerifiedEmail string
+	PrimaryVerified      bool
+}
+
+// GitHubProvider trades an authorization code for an access token and reads
+// the profile that token belongs to.
 type GitHubProvider interface {
 	Exchange(ctx context.Context, code, verifier string) (accessToken string, err error)
+	Profile(ctx context.Context, accessToken string) (GitHubProfile, error)
 }
 
 // GitHubService owns the decisions of the GitHub sign-in flow.
 type GitHubService struct {
 	provider GitHubProvider
+	members  MemberRepository
+	accounts OAuthAccountRepository
+	tx       TxRunner
+	clock    Clock
 }
 
 // NewGitHubService builds a GitHubService.
-func NewGitHubService(provider GitHubProvider) *GitHubService {
-	return &GitHubService{provider: provider}
+func NewGitHubService(provider GitHubProvider, members MemberRepository, accounts OAuthAccountRepository,
+	tx TxRunner, clock Clock,
+) *GitHubService {
+	return &GitHubService{provider: provider, members: members, accounts: accounts, tx: tx, clock: clock}
 }
 
 // FinishGitHub validates a callback and exchanges its code. state comes from the

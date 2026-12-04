@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/s09z/go-members-blog/internal/auth/usecase"
+	githubfake "github.com/s09z/go-members-blog/test/fakes/github"
 )
 
 func TestNewClient_Defaults(t *testing.T) {
@@ -87,6 +90,144 @@ func TestExchangeCode_ErrorsDoNotEchoSecretsOrBody(t *testing.T) {
 			}
 			// "invalid character 'l'" would be the JSON decoder quoting the body.
 			for _, s := range []string{"leaky-marker", "invalid character", "client-secret-value", "code-value", "verifier-value"} {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("error %q contains %q", err, s)
+				}
+			}
+		})
+	}
+}
+
+// profileClient returns a Client whose API calls go to h.
+func profileClient(t *testing.T, h http.Handler) *Client {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	c := NewClient("id", "secret", "https://blog.example")
+	c.APIBaseURL = srv.URL
+	return c
+}
+
+func TestProfile_PrimaryVerifiedEmail(t *testing.T) {
+	tests := []struct {
+		name      string
+		emails    []githubfake.Email
+		wantEmail string
+	}{
+		{"primary and verified", []githubfake.Email{
+			{Email: "old@example.com", Verified: true},
+			{Email: "main@example.com", Primary: true, Verified: true},
+		}, "main@example.com"},
+		// A verified secondary address must never stand in for the primary one.
+		{"primary unverified", []githubfake.Email{
+			{Email: "main@example.com", Primary: true},
+			{Email: "old@example.com", Verified: true},
+		}, ""},
+		{"no primary", []githubfake.Email{{Email: "old@example.com", Verified: true}}, ""},
+		{"primary without an address", []githubfake.Email{{Primary: true, Verified: true}}, ""},
+		{"no emails", []githubfake.Email{}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &githubfake.Server{Token: "tok", UserID: 9007199254740993, Emails: tt.emails}
+			c := profileClient(t, fake.Handler())
+
+			got, err := c.Profile(context.Background(), "tok")
+			if err != nil {
+				t.Fatalf("Profile: %v", err)
+			}
+			want := usecase.GitHubProfile{
+				ProviderUserID:       "9007199254740993", // no float rounding
+				PrimaryVerifiedEmail: tt.wantEmail,
+				PrimaryVerified:      tt.wantEmail != "",
+			}
+			if got != want {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestProfile_SendsAuthorizedAPIRequests(t *testing.T) {
+	var requests []string
+	c := profileClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.RequestURI())
+		if got := r.Header.Get("Authorization"); got != "Bearer tok" {
+			t.Errorf("Authorization = %q", got)
+		}
+		if got := r.Header.Get("Accept"); got != "application/vnd.github+json" {
+			t.Errorf("Accept = %q", got)
+		}
+		if r.URL.Path == "/user" {
+			_, _ = io.WriteString(w, `{"id":7,"login":"reader"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `[]`)
+	}))
+
+	if _, err := c.Profile(context.Background(), "tok"); err != nil {
+		t.Fatalf("Profile: %v", err)
+	}
+	want := "GET /user,GET /user/emails?per_page=100"
+	if got := strings.Join(requests, ","); got != want {
+		t.Fatalf("requests = %q, want %q", got, want)
+	}
+}
+
+func TestProfile_RejectsWrongToken(t *testing.T) {
+	fake := &githubfake.Server{Token: "tok", UserID: 7}
+	c := profileClient(t, fake.Handler())
+	if _, err := c.Profile(context.Background(), "other-token"); err == nil ||
+		!strings.Contains(err.Error(), "status 401") {
+		t.Fatalf("err = %v, want a 401 error", err)
+	}
+}
+
+func TestProfile_ErrorsDoNotEchoTokenOrBody(t *testing.T) {
+	const okUser, okEmails = `{"id":7}`, `[]`
+	type reply struct {
+		status int
+		body   string
+	}
+	ok := func(body string) reply { return reply{http.StatusOK, body} }
+	tests := []struct {
+		name         string
+		user, emails reply
+	}{
+		{"user non-200", reply{http.StatusUnauthorized, `leaky-marker`}, ok(okEmails)},
+		{"user redirect is not followed", reply{http.StatusTemporaryRedirect, `leaky-marker`}, ok(okEmails)},
+		{"user not JSON", ok(`leaky-marker`), ok(okEmails)},
+		{"user without id", ok(`{"login":"leaky-marker"}`), ok(okEmails)},
+		{"user id zero", ok(`{"id":0}`), ok(okEmails)},
+		{"user id negative", ok(`{"id":-1}`), ok(okEmails)},
+		{"user id not a number", ok(`{"id":"leaky-marker"}`), ok(okEmails)},
+		{"user response over the cap", ok(`{"bio":"` + strings.Repeat("a", maxResponseBytes) + `","id":7}`), ok(okEmails)},
+		{"emails non-200", ok(okUser), reply{http.StatusForbidden, `leaky-marker`}},
+		{"emails not JSON", ok(okUser), ok(`leaky-marker`)},
+		{"emails not a list", ok(okUser), ok(`{"message":"leaky-marker"}`)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := profileClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var rep reply
+				switch r.URL.Path {
+				case "/user":
+					rep = tt.user
+				case "/user/emails":
+					rep = tt.emails
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+				w.Header().Set("Location", "/elsewhere")
+				w.WriteHeader(rep.status)
+				_, _ = io.WriteString(w, rep.body)
+			}))
+
+			got, err := c.Profile(context.Background(), "token-value")
+			if err == nil || got != (usecase.GitHubProfile{}) {
+				t.Fatalf("got %+v, %v; want an error and an empty profile", got, err)
+			}
+			for _, s := range []string{"leaky-marker", "invalid character", "token-value"} {
 				if strings.Contains(err.Error(), s) {
 					t.Errorf("error %q contains %q", err, s)
 				}
