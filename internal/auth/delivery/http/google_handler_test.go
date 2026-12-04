@@ -46,6 +46,7 @@ func newGoogleEnv(t *testing.T) googleEnv {
 	sessions := &fakeSessionCreator{}
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewProviderHandler(usecase.ProviderGoogle, ProviderDeps{
+		Limiter:  fakeLimiter{allow: true},
 		Provider: client,
 		Service:  usecase.NewOAuthService(client, linkedMembers{}, &linkedAccounts{}, directTx{}, nil, sessions),
 		Errors: httperr.New(l,
