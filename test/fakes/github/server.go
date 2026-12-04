@@ -50,6 +50,13 @@ func (s *Server) api(body func() any) http.HandlerFunc {
 	}
 }
 
+// Grant replaces the accepted code and verifier with those of a new attempt.
+func (s *Server) Grant(code, verifier string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Code, s.Verifier, s.used = code, verifier, false
+}
+
 // TokenRequests reports how many token exchanges were attempted.
 func (s *Server) TokenRequests() int {
 	s.mu.Lock()
