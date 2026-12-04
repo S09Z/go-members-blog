@@ -111,16 +111,28 @@ func TestBreachChecker_ErrorsOmitHashPrefix(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
+	// A redirect whose Location cannot be parsed and echoes the request path,
+	// in both cases; net/http quotes it in the error.
+	badRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://x:bad"+r.URL.Path+strings.ToLower(r.URL.Path))
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(badRedirect.Close)
+
 	tests := []struct {
 		name    string
 		ctx     context.Context
 		baseURL string
 		wantIs  error
 		wantMsg string
+		// serverPath: the message quotes server-sent text that holds "/range/".
+		serverPath bool
 	}{
-		{"unreachable server", context.Background(), closed.URL + "/range/", syscall.ECONNREFUSED, "connection refused"},
-		{"cancelled context", cancelled, closed.URL + "/range/", context.Canceled, "context canceled"},
-		{"unparsable base URL", context.Background(), "://bad/range/", nil, "missing protocol scheme"},
+		{"unreachable server", context.Background(), closed.URL + "/range/", syscall.ECONNREFUSED, "connection refused", false},
+		{"cancelled context", cancelled, closed.URL + "/range/", context.Canceled, "context canceled", false},
+		{"unparsable base URL", context.Background(), "://bad/range/", nil, "missing protocol scheme", false},
+		{"bad port in base URL without path", context.Background(), "http://example.invalid:abc", nil, "invalid port", false},
+		{"unparsable redirect location", context.Background(), badRedirect.URL + "/range/", nil, "failed to parse Location header", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -132,7 +144,7 @@ func TestBreachChecker_ErrorsOmitHashPrefix(t *testing.T) {
 			if strings.Contains(strings.ToLower(msg), hashPrefix) {
 				t.Errorf("error %q contains the hash prefix %q", msg, hashPrefix)
 			}
-			if strings.Contains(msg, "/range/") {
+			if !tt.serverPath && strings.Contains(msg, "/range/") {
 				t.Errorf("error %q contains the request URL", msg)
 			}
 			if !strings.Contains(msg, tt.wantMsg) {

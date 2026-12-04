@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -39,13 +40,13 @@ func (c *Client) IsBreached(ctx context.Context, password string) (bool, error) 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+prefix, nil)
 	if err != nil {
-		return false, fmt.Errorf("build hibp request: %w", withoutURL(err))
+		return false, fmt.Errorf("build hibp request: %w", redact(withoutURL(err), prefix))
 	}
 	req.Header.Set("Add-Padding", "true")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("query hibp: %w", withoutURL(err))
+		return false, fmt.Errorf("query hibp: %w", redact(withoutURL(err), prefix))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -75,4 +76,21 @@ func withoutURL(err error) error {
 		return urlErr.Err
 	}
 	return err
+}
+
+// redactedError replaces an error's message while keeping it as the cause.
+type redactedError struct {
+	msg   string
+	cause error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+
+func (e *redactedError) Unwrap() error { return e.cause }
+
+// redact removes prefix, in any case, from err's message. Some causes quote
+// parts of the URL, such as a bad port or an unparsable redirect Location.
+func redact(err error, prefix string) error {
+	re := regexp.MustCompile("(?i)" + regexp.QuoteMeta(prefix))
+	return &redactedError{msg: re.ReplaceAllLiteralString(err.Error(), "[redacted]"), cause: err}
 }
