@@ -34,7 +34,7 @@ func TestSessionRepo_StoresHashOnly(t *testing.T) {
 	memberID := seedMember(t, pool)
 
 	hash := domain.HashToken("raw")
-	if err := repo.Create(ctx, hash, memberID, now, now.Add(time.Hour)); err != nil {
+	if err := repo.Create(ctx, hash, memberID, uuid.New(), now, now.Add(time.Hour)); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -53,8 +53,8 @@ func TestSessionRepo_ByHash(t *testing.T) {
 	repo := NewSessionRepo(db.NewTxManager(pool))
 	memberID := seedMember(t, pool)
 	hash := domain.HashToken("raw")
-	expires := now.Add(time.Hour)
-	if err := repo.Create(ctx, hash, memberID, now, expires); err != nil {
+	expires, family := now.Add(time.Hour), uuid.New()
+	if err := repo.Create(ctx, hash, memberID, family, now, expires); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -74,30 +74,22 @@ func TestSessionRepo_ByHash(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
-			if err == nil && (got.MemberID != memberID.String() || !got.ExpiresAt.Equal(expires)) {
+			if err == nil && (got.MemberID != memberID.String() || got.FamilyID != family.String() ||
+				!got.ExpiresAt.Equal(expires)) {
 				t.Fatalf("got %+v", got)
 			}
 		})
 	}
 }
 
-func TestSessionRepo_ExtendAndDelete(t *testing.T) {
+func TestSessionRepo_Delete(t *testing.T) {
 	ctx := context.Background()
 	pool := db.NewTestDB(t)
 	repo := NewSessionRepo(db.NewTxManager(pool))
 	memberID := seedMember(t, pool)
 	hash := domain.HashToken("raw")
-	if err := repo.Create(ctx, hash, memberID, now, now.Add(time.Hour)); err != nil {
+	if err := repo.Create(ctx, hash, memberID, uuid.New(), now, now.Add(time.Hour)); err != nil {
 		t.Fatalf("Create: %v", err)
-	}
-
-	later := now.Add(48 * time.Hour)
-	if err := repo.Extend(ctx, hash, later); err != nil {
-		t.Fatalf("Extend: %v", err)
-	}
-	got, err := repo.ByHash(ctx, hash, now.Add(2*time.Hour))
-	if err != nil || !got.ExpiresAt.Equal(later) {
-		t.Fatalf("after Extend: %+v, %v", got, err)
 	}
 
 	if err := repo.Delete(ctx, hash); err != nil {
@@ -105,6 +97,49 @@ func TestSessionRepo_ExtendAndDelete(t *testing.T) {
 	}
 	if _, err := repo.ByHash(ctx, hash, now); !errors.Is(err, domain.ErrSessionNotFound) {
 		t.Fatalf("after Delete err = %v, want ErrSessionNotFound", err)
+	}
+}
+
+// A session from before families existed has none.
+func TestSessionRepo_NullFamilyReadsAsEmpty(t *testing.T) {
+	ctx := context.Background()
+	pool := db.NewTestDB(t)
+	repo := NewSessionRepo(db.NewTxManager(pool))
+	memberID := seedMember(t, pool)
+	hash := domain.HashToken("raw")
+	_, err := pool.Exec(ctx, `INSERT INTO sessions (token_hash, member_id, expires_at, created_at)
+		VALUES ($1, $2, $3, $4)`, hash, memberID, now.Add(time.Hour), now)
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	got, err := repo.ByHash(ctx, hash, now)
+	if err != nil || got.FamilyID != "" {
+		t.Fatalf("family = %q, %v; want empty", got.FamilyID, err)
+	}
+}
+
+func TestSessionRepo_DeleteFamily(t *testing.T) {
+	ctx := context.Background()
+	pool := db.NewTestDB(t)
+	repo := NewSessionRepo(db.NewTxManager(pool))
+	memberID := seedMember(t, pool)
+	gone, kept := uuid.New(), uuid.New()
+	for raw, family := range map[string]uuid.UUID{"g1": gone, "g2": gone, "k1": kept} {
+		if err := repo.Create(ctx, domain.HashToken(raw), memberID, family, now, now.Add(time.Hour)); err != nil {
+			t.Fatalf("Create %s: %v", raw, err)
+		}
+	}
+
+	if err := repo.DeleteFamily(ctx, memberID, gone); err != nil {
+		t.Fatalf("DeleteFamily: %v", err)
+	}
+	for _, raw := range []string{"g1", "g2"} {
+		if _, err := repo.ByHash(ctx, domain.HashToken(raw), now); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("%s survived: %v", raw, err)
+		}
+	}
+	if _, err := repo.ByHash(ctx, domain.HashToken("k1"), now); err != nil {
+		t.Fatalf("another family's session was deleted: %v", err)
 	}
 }
 
@@ -117,7 +152,7 @@ func TestSessionRepo_DeleteAllForMember(t *testing.T) {
 		raw    string
 		member uuid.UUID
 	}{{"a1", alice}, {"a2", alice}, {"b1", bob}} {
-		if err := repo.Create(ctx, domain.HashToken(c.raw), c.member, now, now.Add(time.Hour)); err != nil {
+		if err := repo.Create(ctx, domain.HashToken(c.raw), c.member, uuid.New(), now, now.Add(time.Hour)); err != nil {
 			t.Fatalf("Create %s: %v", c.raw, err)
 		}
 	}

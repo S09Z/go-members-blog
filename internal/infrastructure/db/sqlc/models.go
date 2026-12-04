@@ -42,9 +42,19 @@ type RateLimit struct {
 	Count       int32
 }
 
+type RefreshToken struct {
+	TokenHash []byte
+	FamilyID  pgtype.UUID
+	MemberID  pgtype.UUID
+	ExpiresAt time.Time
+	UsedAt    pgtype.Timestamptz
+	CreatedAt time.Time
+}
+
 type Session struct {
 	TokenHash []byte
 	MemberID  pgtype.UUID
 	ExpiresAt time.Time
 	CreatedAt time.Time
+	FamilyID  pgtype.UUID
 }

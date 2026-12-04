@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
 	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
 )
@@ -25,7 +26,7 @@ func TestViewer_RoundTrip(t *testing.T) {
 
 func TestViewer_FromSessionMiddleware(t *testing.T) {
 	var got *memberdomain.Member
-	h := middleware.Session(stubAuth{}, "session")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := middleware.Session(stubAuth{})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		got = ViewerFrom(r.Context())
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -40,4 +41,8 @@ type stubAuth struct{}
 
 func (stubAuth) Authenticate(context.Context, string) (memberdomain.Member, error) {
 	return memberdomain.Member{ID: "42"}, nil
+}
+
+func (stubAuth) Refresh(context.Context, string) (usecase.Renewal, error) {
+	return usecase.Renewal{}, nil
 }

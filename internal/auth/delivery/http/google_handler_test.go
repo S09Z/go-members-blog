@@ -115,8 +115,11 @@ func TestGoogle_CallbackSetsSessionCookie(t *testing.T) {
 		t.Fatalf("got %d to %q, want 303 to /", rec.Code, rec.Header().Get("Location"))
 	}
 	assertStateCookie(t, cookieNamed(t, rec, "oauth_google"), "google", -1)
-	if got := cookieNamed(t, rec, CookieName).Value; got != "session-token-1" {
+	if got := cookieNamed(t, rec, "session").Value; got != "session-token-1" {
 		t.Fatalf("session cookie = %q", got)
+	}
+	if got := cookieNamed(t, rec, "refresh").Value; got != "refresh-token-1" {
+		t.Fatalf("refresh cookie = %q", got)
 	}
 }
 

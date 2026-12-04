@@ -52,32 +52,32 @@ func NewOAuthService(provider OAuthProvider, members MemberRepository, accounts 
 	}
 }
 
-// FinishSignIn completes a callback and returns the raw token of a new session.
+// FinishSignIn completes a callback and returns the raw tokens of a new sign-in.
 // state comes from the query and cookieState from the browser's cookie; unless
 // they match, nothing is sent to the provider and ErrOAuthCallback is returned.
 // Any failure creates no session. The provider's token is used only to read the
 // profile and never leaves this call.
-func (s *OAuthService) FinishSignIn(ctx context.Context, state, cookieState, code, verifier string) (string, error) {
+func (s *OAuthService) FinishSignIn(ctx context.Context, state, cookieState, code, verifier string) (Tokens, error) {
 	// The empty check matters: two empty strings compare as equal.
 	if cookieState == "" || subtle.ConstantTimeCompare([]byte(state), []byte(cookieState)) != 1 ||
 		code == "" || verifier == "" {
-		return "", authdomain.ErrOAuthCallback
+		return Tokens{}, authdomain.ErrOAuthCallback
 	}
 	token, err := s.provider.Exchange(ctx, code, verifier)
 	if err != nil {
-		return "", fmt.Errorf("exchange oauth code: %w", err)
+		return Tokens{}, fmt.Errorf("exchange oauth code: %w", err)
 	}
 	profile, err := s.provider.Profile(ctx, token, verifier)
 	if err != nil {
-		return "", fmt.Errorf("read provider profile: %w", err)
+		return Tokens{}, fmt.Errorf("read provider profile: %w", err)
 	}
 	m, err := s.LinkOAuth(ctx, profile)
 	if err != nil {
-		return "", err // LinkOAuth already says what failed
+		return Tokens{}, err // LinkOAuth already says what failed
 	}
-	session, err := s.sessions.CreateSessionFor(ctx, m.ID)
+	tokens, err := s.sessions.CreateSessionFor(ctx, m.ID)
 	if err != nil {
-		return "", fmt.Errorf("create session: %w", err)
+		return Tokens{}, fmt.Errorf("create session: %w", err)
 	}
-	return session, nil
+	return tokens, nil
 }

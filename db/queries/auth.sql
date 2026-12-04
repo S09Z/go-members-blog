@@ -17,17 +17,18 @@ WHERE id = sqlc.arg(id) AND email_verified_at IS NULL;
 UPDATE members SET password_hash = sqlc.arg(password_hash) WHERE id = sqlc.arg(id);
 
 -- name: CreateSession :exec
-INSERT INTO sessions (token_hash, member_id, expires_at, created_at)
-VALUES (sqlc.arg(token_hash), sqlc.arg(member_id), sqlc.arg(expires_at), sqlc.arg(created_at));
+INSERT INTO sessions (token_hash, member_id, family_id, expires_at, created_at)
+VALUES (sqlc.arg(token_hash), sqlc.arg(member_id), sqlc.arg(family_id), sqlc.arg(expires_at), sqlc.arg(created_at));
 
 -- name: GetSessionByHash :one
 SELECT * FROM sessions WHERE token_hash = sqlc.arg(token_hash) AND expires_at > sqlc.arg(now);
 
--- name: TouchSession :exec
-UPDATE sessions SET expires_at = sqlc.arg(expires_at) WHERE token_hash = sqlc.arg(token_hash);
-
 -- name: DeleteSession :exec
 DELETE FROM sessions WHERE token_hash = sqlc.arg(token_hash);
+
+-- name: DeleteSessionFamily :exec
+-- member_id is there for its index.
+DELETE FROM sessions WHERE member_id = sqlc.arg(member_id) AND family_id = sqlc.arg(family_id);
 
 -- name: DeleteSessionsForMember :exec
 DELETE FROM sessions WHERE member_id = sqlc.arg(member_id);

@@ -16,11 +16,14 @@ import (
 const (
 	VerifyTokenTTL = 24 * time.Hour
 	ResetTokenTTL  = 30 * time.Minute
-	SessionTTL     = 30 * 24 * time.Hour
-
-	// sessionRenewAfter is how old the last extension must be before a
-	// session is extended again, so reads do not write on every request.
-	sessionRenewAfter = 24 * time.Hour
+	// SessionTTL is the whole life of a session: using it does not extend it.
+	SessionTTL = 15 * time.Minute
+	// RefreshTTL runs from the issue of each refresh token.
+	RefreshTTL = 30 * 24 * time.Hour
+	// ReuseGrace is how long after its first use a refresh token still renews a
+	// session, for requests the browser sent at the same moment. Later use is
+	// treated as theft.
+	ReuseGrace = 10 * time.Second
 )
 
 // PasswordHasher hashes and verifies passwords.
@@ -63,6 +66,9 @@ type MemberRepository interface {
 	ByID(ctx context.Context, id uuid.UUID) (member.Member, error)
 	MarkVerified(ctx context.Context, id uuid.UUID, at time.Time) error
 	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string) error
+	// Lock makes transactions that lock the same member run one after another,
+	// until each ends.
+	Lock(ctx context.Context, id uuid.UUID) error
 }
 
 // OAuthAccountRepository stores which member each provider account signs in as.
@@ -72,18 +78,30 @@ type OAuthAccountRepository interface {
 	Create(ctx context.Context, memberID uuid.UUID, provider, providerUserID string) error
 }
 
-// SessionCreator starts a session for a member who has already proved who they
-// are, and returns the raw session token for the cookie.
+// SessionCreator signs in a member who has already proved who they are, and
+// returns the raw tokens for the cookies.
 type SessionCreator interface {
-	CreateSessionFor(ctx context.Context, memberID string) (rawToken string, err error)
+	CreateSessionFor(ctx context.Context, memberID string) (Tokens, error)
 }
 
 // SessionRepository stores sessions by token hash.
 type SessionRepository interface {
-	Create(ctx context.Context, tokenHash []byte, memberID uuid.UUID, createdAt, expiresAt time.Time) error
+	Create(ctx context.Context, tokenHash []byte, memberID, familyID uuid.UUID, createdAt, expiresAt time.Time) error
 	ByHash(ctx context.Context, hash []byte, now time.Time) (authdomain.Session, error)
-	Extend(ctx context.Context, hash []byte, expiresAt time.Time) error
 	Delete(ctx context.Context, hash []byte) error
+	DeleteFamily(ctx context.Context, memberID, familyID uuid.UUID) error
+	DeleteAllForMember(ctx context.Context, memberID uuid.UUID) error
+}
+
+// RefreshTokenRepository stores refresh tokens by hash.
+type RefreshTokenRepository interface {
+	Create(ctx context.Context, t authdomain.RefreshToken) error
+	// ByHash returns a token in any state, or authdomain.ErrSessionNotFound.
+	ByHash(ctx context.Context, hash []byte) (authdomain.RefreshToken, error)
+	// MarkUsed records the first use of an unused, unexpired token; for any
+	// other it returns authdomain.ErrSessionNotFound.
+	MarkUsed(ctx context.Context, hash []byte, at time.Time) error
+	DeleteFamily(ctx context.Context, familyID uuid.UUID) error
 	DeleteAllForMember(ctx context.Context, memberID uuid.UUID) error
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/s09z/go-members-blog/internal/auth/usecase"
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
+	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
 )
 
 const oauthCookieTTL = 10 * time.Minute
@@ -19,7 +20,7 @@ type ProviderStarter interface {
 
 // SignInFinisher is what the callback needs from the auth use cases.
 type SignInFinisher interface {
-	FinishSignIn(ctx context.Context, state, cookieState, code, verifier string) (rawSessionToken string, err error)
+	FinishSignIn(ctx context.Context, state, cookieState, code, verifier string) (usecase.Tokens, error)
 }
 
 // ProviderDeps are the ProviderHandler's dependencies.
@@ -71,12 +72,12 @@ func (h *ProviderHandler) callback(w http.ResponseWriter, r *http.Request) {
 		cookieState, verifier, _ = strings.Cut(c.Value, ".")
 	}
 	q := r.URL.Query()
-	token, err := h.Service.FinishSignIn(r.Context(), q.Get("state"), cookieState, q.Get("code"), verifier)
+	tokens, err := h.Service.FinishSignIn(r.Context(), q.Get("state"), cookieState, q.Get("code"), verifier)
 	if err != nil {
 		h.Errors.Render(w, r, err)
 		return
 	}
-	http.SetCookie(w, sessionCookie(token, int(usecase.SessionTTL/time.Second)))
+	middleware.SetAuthCookies(w, tokens)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
