@@ -164,6 +164,8 @@ they wrote each step, and the blog actually works end to end locally.
 - **Renewal:** there is no refresh endpoint. When a request has no live session
   but carries a refresh token, the session middleware renews it and serves the
   request as that member. Static assets and the health check never renew.
+- **Caching:** every response that goes through the session middleware carries
+  `Cache-Control: no-store`; static assets and the health check do not.
 - **Rotation:** each renewal issues a new session token and a new refresh token
   and marks the old refresh token used (atomically, so only one request wins).
 - **Grace period and reuse detection:** a used refresh token presented again

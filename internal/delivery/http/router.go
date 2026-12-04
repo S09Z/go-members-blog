@@ -53,13 +53,14 @@ func NewRouter(d RouterDeps) http.Handler {
 
 // exceptPublic sends static files and the health check to public, past session:
 // their responses may be cached, so they must never rotate a token or set a
-// cookie.
+// cookie. Every other response depends on the cookies, so it must not be stored.
 func exceptPublic(session, public http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/static/") {
 			public.ServeHTTP(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		session.ServeHTTP(w, r)
 	})
 }
