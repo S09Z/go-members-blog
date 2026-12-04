@@ -6,7 +6,7 @@ import (
 )
 
 // SignUp renders the sign-up form.
-templ SignUp(f FormData, viewer *memberdomain.Member) {
+templ SignUp(f FormData, viewer *memberdomain.Member, providerSignIn bool) {
 	@sharedviews.Layout("Create an account", viewer) {
 		<h1 class="text-3xl font-semibold">Create an account</h1>
 		<form method="post" action="/signup" class="mt-6 space-y-4">
@@ -16,6 +16,7 @@ templ SignUp(f FormData, viewer *memberdomain.Member) {
 			<p class="text-sm text-neutral-600">At least 12 characters. A passphrase works well.</p>
 			<button type="submit" class="underline">Create account</button>
 		</form>
+		@providerLinks(providerSignIn)
 		<p class="mt-6 text-sm"><a href="/signin" class="underline">Already have an account? Sign in</a></p>
 	}
 }
