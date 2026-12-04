@@ -24,6 +24,12 @@ const (
 	// session, for requests the browser sent at the same moment. Later use is
 	// treated as theft.
 	ReuseGrace = 10 * time.Second
+	// ResetMailTimeout bounds sending a reset link. It stays under the reset
+	// response's minimum time, so a slow mail server does not show which
+	// addresses are registered.
+	ResetMailTimeout = 2500 * time.Millisecond
+	// noticeTimeout bounds the mail sent after a password reset.
+	noticeTimeout = 10 * time.Second
 )
 
 // PasswordHasher hashes and verifies passwords.
