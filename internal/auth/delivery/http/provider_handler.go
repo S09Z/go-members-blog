@@ -24,10 +24,18 @@ type SignInFinisher interface {
 	FinishSignIn(ctx context.Context, state, cookieState, code, verifier string) (usecase.Tokens, error)
 }
 
+// SignOuter revokes the sign-in that a pair of cookie values names.
+type SignOuter interface {
+	SignOut(ctx context.Context, rawSessionToken, rawRefreshToken string) error
+}
+
 // ProviderDeps are the ProviderHandler's dependencies.
 type ProviderDeps struct {
 	Provider ProviderStarter
 	Service  SignInFinisher
+	// Previous revokes the sign-in the browser already had, once the new one
+	// has succeeded.
+	Previous SignOuter
 	Errors   *httperr.Renderer
 	// Limiter rate limits the callback and is required: without one every
 	// callback fails.
@@ -81,6 +89,10 @@ func (h *ProviderHandler) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	tokens, err := h.Service.FinishSignIn(r.Context(), q.Get("state"), cookieState, q.Get("code"), verifier)
 	if err != nil {
+		h.Errors.Render(w, r, err)
+		return
+	}
+	if err := signOutCookies(r, h.Previous); err != nil {
 		h.Errors.Render(w, r, err)
 		return
 	}

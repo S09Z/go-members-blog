@@ -48,6 +48,7 @@ func newGoogleEnv(t *testing.T) googleEnv {
 	h := NewProviderHandler(usecase.ProviderGoogle, ProviderDeps{
 		Limiter:  fakeLimiter{allow: true},
 		Provider: client,
+		Previous: &fakeSignOuter{},
 		Service:  usecase.NewOAuthService(client, linkedMembers{}, &linkedAccounts{}, directTx{}, nil, sessions),
 		Errors: httperr.New(l,
 			httperr.Mapping{Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest}),

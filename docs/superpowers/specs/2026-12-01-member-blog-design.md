@@ -171,9 +171,11 @@ they wrote each step, and the blog actually works end to end locally.
   a new session token only. After that, reuse revokes every token in the family
   and the request continues signed out. The accepted risk: a stolen token
   replayed inside those 10 seconds obtains one 15-minute session.
-- Session ID rotates on sign-in. Sign-out finds the family from the refresh
-  token (used or not) and deletes its session and refresh rows. Password reset
-  deletes all of the member's sessions and refresh tokens.
+- Session ID rotates on sign-in, and a successful sign-in (password or
+  provider) revokes the sign-in the browser already had. Sign-out finds the
+  family from the refresh token (used or not) and deletes its session and
+  refresh rows. Password reset deletes all of the member's sessions and refresh
+  tokens.
 - CSRF: `SameSite=Lax` plus cross-origin request protection on every
   non-GET request (see Security libraries).
 

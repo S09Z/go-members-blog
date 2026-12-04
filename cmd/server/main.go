@@ -167,7 +167,7 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 		signIn := func(name string, client oauthClient) delivery.Module {
 			service := authusecase.NewOAuthService(client, members, accounts, tx, clk, authService)
 			return authhttp.NewProviderHandler(name, authhttp.ProviderDeps{
-				Provider: client, Service: service, Errors: errs,
+				Provider: client, Service: service, Previous: authService, Errors: errs,
 				Limiter: ratelimit.NewPostgres(tx, clk), TrustProxy: cfg.TrustProxyHeaders,
 			})
 		}

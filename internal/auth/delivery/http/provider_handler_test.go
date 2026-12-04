@@ -74,10 +74,22 @@ func (f *fakeSessionCreator) CreateSessionFor(_ context.Context, memberID string
 	}, nil
 }
 
+// fakeSignOuter records the sign-ins it is asked to revoke.
+type fakeSignOuter struct {
+	signedOut []usecase.Tokens
+	err       error
+}
+
+func (f *fakeSignOuter) SignOut(_ context.Context, session, refresh string) error {
+	f.signedOut = append(f.signedOut, usecase.Tokens{Session: session, Refresh: refresh})
+	return f.err
+}
+
 type githubEnv struct {
 	fake     *githubfake.Server
 	accounts *linkedAccounts
 	sessions *fakeSessionCreator
+	previous *fakeSignOuter
 	mux      http.Handler
 }
 
@@ -90,17 +102,19 @@ func newGitHubEnv(t *testing.T) githubEnv {
 	client := github.NewClient("client-id", "client-secret", "https://blog.example")
 	client.BaseURL, client.APIBaseURL = srv.URL, srv.URL
 	accounts, sessions := &linkedAccounts{}, &fakeSessionCreator{}
+	previous := &fakeSignOuter{}
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewProviderHandler(usecase.ProviderGitHub, ProviderDeps{
 		Limiter:  fakeLimiter{allow: true},
 		Provider: client,
+		Previous: previous,
 		Service:  usecase.NewOAuthService(client, linkedMembers{}, accounts, directTx{}, nil, sessions),
 		Errors: httperr.New(l,
 			httperr.Mapping{Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest}),
 	})
 	mux := http.NewServeMux()
 	h.Register(mux)
-	return githubEnv{fake: fake, accounts: accounts, sessions: sessions, mux: mux}
+	return githubEnv{fake: fake, accounts: accounts, sessions: sessions, previous: previous, mux: mux}
 }
 
 func (e githubEnv) callback(query url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {

@@ -19,6 +19,7 @@ import (
 
 type fakeService struct {
 	signUpErr, signInErr, resetErr, confirmErr, verifyErr error
+	signOutErr                                            error
 	signInTokens                                          usecase.Tokens
 	calls                                                 []string
 	signedOut                                             usecase.Tokens
@@ -38,7 +39,7 @@ func (f *fakeService) SignIn(_ context.Context, email, _ string) (usecase.Tokens
 func (f *fakeService) SignOut(_ context.Context, session, refresh string) error {
 	f.calls = append(f.calls, "signout")
 	f.signedOut = usecase.Tokens{Session: session, Refresh: refresh}
-	return nil
+	return f.signOutErr
 }
 
 func (f *fakeService) VerifyEmail(_ context.Context, raw string) error {

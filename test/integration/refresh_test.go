@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -478,4 +479,29 @@ func TestRefresh_RenewalRacingRevocationLeavesNoRows(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Signing in again from a browser that is already signed in ends the old
+// sign-in: its refresh token no longer renews.
+func TestSignInAgain_RevokesPreviousSignIn(t *testing.T) {
+	e := newRefreshEnv(t)
+	old := e.signIn(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/signin", strings.NewReader(
+		url.Values{"email": {memberEmail}, "password": {memberPassword}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: old.Session})
+	req.AddCookie(&http.Cookie{Name: middleware.RefreshCookie, Value: old.Refresh})
+	rec := httptest.NewRecorder()
+	e.router.ServeHTTP(rec, req)
+	wantRedirect(t, "sign in again", rec, "/")
+	newSession := setCookie(t, rec, middleware.SessionCookie)
+	newRefresh := setCookie(t, rec, middleware.RefreshCookie)
+
+	wantRedirect(t, "old session", withCookies(e.router, http.MethodGet, "/account", old.Session, ""), "/signin")
+	stale := withCookies(e.router, http.MethodGet, "/account", "", old.Refresh)
+	wantRedirect(t, "old refresh token", stale, "/signin")
+	wantCookiesCleared(t, "old refresh token", stale)
+	wantStatus(t, "new session", withCookies(e.router, http.MethodGet, "/account", newSession, ""), http.StatusOK)
+	wantStatus(t, "new refresh token", withCookies(e.router, http.MethodGet, "/account", "", newRefresh), http.StatusOK)
 }
