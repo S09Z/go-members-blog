@@ -21,6 +21,9 @@ type Config struct {
 	MailFrom     string `env:"MAIL_FROM"`
 	SMTPAddr     string `env:"SMTP_ADDR"`      // required when MailDriver=smtp
 	ResendAPIKey string `env:"RESEND_API_KEY"` // required when MailDriver=resend; secret, never log
+
+	GitHubClientID     string `env:"GITHUB_CLIENT_ID"`     // required unless APP_ENV=preview
+	GitHubClientSecret string `env:"GITHUB_CLIENT_SECRET"` // required unless APP_ENV=preview; secret, never log
 }
 
 // Load reads the configuration from the process environment.
@@ -37,7 +40,25 @@ func Load() (Config, error) {
 	if err := c.validateMail(); err != nil {
 		return Config{}, fmt.Errorf("load config: %w", err)
 	}
+	if err := c.validateGitHub(); err != nil {
+		return Config{}, fmt.Errorf("load config: %w", err)
+	}
 	return c, nil
+}
+
+// validateGitHub requires the OAuth app credentials everywhere except preview,
+// where GitHub sign-in is disabled. Errors name the variable, never its value.
+func (c Config) validateGitHub() error {
+	if c.Env == "preview" {
+		return nil
+	}
+	if c.GitHubClientID == "" {
+		return errors.New("GITHUB_CLIENT_ID is required unless APP_ENV=preview")
+	}
+	if c.GitHubClientSecret == "" {
+		return errors.New("GITHUB_CLIENT_SECRET is required unless APP_ENV=preview")
+	}
+	return nil
 }
 
 func (c Config) validateMail() error {
