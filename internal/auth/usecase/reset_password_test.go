@@ -226,3 +226,18 @@ func TestConfirmReset_DeletesEveryResetTokenOfTheMember(t *testing.T) {
 		}
 	}
 }
+
+// A slow mail server must not hold the response past its minimum time.
+func TestRequestReset_BoundsTheMailSend(t *testing.T) {
+	e := newEnv(t)
+	e.signUpVerified(t, "a@x.com")
+	e.mailer.last = sendContext{}
+
+	if err := e.svc.RequestReset(context.Background(), "a@x.com"); err != nil {
+		t.Fatal(err)
+	}
+
+	if c := e.mailer.last; c.until <= 0 || c.until > 2500*time.Millisecond {
+		t.Fatalf("send deadline in %v, want at most 2.5s", c.until)
+	}
+}

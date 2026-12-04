@@ -42,7 +42,9 @@ func (s *Service) RequestReset(ctx context.Context, email string) error {
 	if err != nil {
 		return fmt.Errorf("replace reset token: %w", err)
 	}
-	return s.send(ctx, m.Email, "Reset your password",
+	sendCtx, cancel := context.WithTimeout(ctx, ResetMailTimeout)
+	defer cancel()
+	return s.send(sendCtx, m.Email, "Reset your password",
 		"Choose a new password:\n"+s.baseURL+"/reset/confirm?token="+url.QueryEscape(raw)+"\n"+
 			"The link works once and expires in 30 minutes. If you did not ask for it, ignore this email.\n")
 }

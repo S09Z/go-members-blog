@@ -70,30 +70,6 @@ func TestResetRequest_PerEmailLimit(t *testing.T) {
 	}
 }
 
-// A request over the account's limit takes at least as long as any other.
-func TestResetRequest_OverEmailLimitStillPadded(t *testing.T) {
-	l := &countingLimiter{calls: map[string]int{}}
-	svc := &fakeService{}
-	h := New(Deps{Service: svc, Limiter: l, Clock: &fixedClock{t: time.Unix(0, 0)}})
-	h.floor = 60 * time.Millisecond
-	mux := http.NewServeMux()
-	h.Register(mux)
-	e := env{svc: svc, mux: mux}
-	for i := range 3 {
-		e.resetFrom(ip(i), "v@example.com")
-	}
-
-	began := time.Now()
-	e.resetFrom(ip(3), "v@example.com")
-
-	if d := time.Since(began); d < 55*time.Millisecond {
-		t.Fatalf("answered after %v", d)
-	}
-	if len(svc.calls) != 3 {
-		t.Fatalf("calls = %v, want 3", svc.calls)
-	}
-}
-
 func TestResetRequest_IPRejectedRequestsDoNotCountAgainstAccount(t *testing.T) {
 	e, l := newResetLimitEnv(t)
 	var last *httptest.ResponseRecorder

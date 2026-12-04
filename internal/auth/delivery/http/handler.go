@@ -45,11 +45,13 @@ type Deps struct {
 // Handler serves the sign-up, verify, sign-in, sign-out and reset pages.
 type Handler struct {
 	Deps
-	floor time.Duration
+	floor, resetFloor time.Duration
 }
 
 // New returns a Handler.
-func New(d Deps) *Handler { return &Handler{Deps: d, floor: MinResponseTime} }
+func New(d Deps) *Handler {
+	return &Handler{Deps: d, floor: MinResponseTime, resetFloor: ResetResponseTime}
+}
 
 // Register mounts the auth routes. Every POST is wrapped as
 // LimitFormBody → RateLimit → handler, so an oversize body or an exhausted
@@ -206,7 +208,7 @@ func (h *Handler) resetRequest(w http.ResponseWriter, r *http.Request) {
 			h.Logger.ErrorContext(r.Context(), "request password reset", "error", err)
 		}
 	}
-	pad(r.Context(), h.Clock, start, h.floor)
+	pad(r.Context(), h.Clock, start, h.resetFloor)
 	h.render(w, r, http.StatusOK, authviews.Message("Check your email",
 		"If that address belongs to an account, we sent a link to reset the password. It works once and expires in 30 minutes.",
 		"", "", delivery.ViewerFrom(r.Context())))
