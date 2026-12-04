@@ -18,11 +18,17 @@ type txKey struct{}
 
 // fakeTx runs fn and marks the context so fakes can record whether a write
 // happened inside the transaction.
-type fakeTx struct{ calls, rollbacks int }
+type fakeTx struct {
+	calls, rollbacks int
+	commitErr        error // returned after fn succeeds, as a failed commit
+}
 
 func (f *fakeTx) WithinTx(ctx context.Context, fn func(context.Context) error) error {
 	f.calls++
 	err := fn(context.WithValue(ctx, txKey{}, true))
+	if err == nil {
+		err = f.commitErr
+	}
 	if err != nil {
 		f.rollbacks++ // a real transaction would discard every write
 	}
@@ -64,9 +70,21 @@ func (b *fakeBreach) IsBreached(_ context.Context, p string) (bool, error) {
 type fakeMailer struct {
 	sent []Message
 	err  error
+	last sendContext
 }
 
-func (m *fakeMailer) Send(_ context.Context, msg Message) error {
+// sendContext is what the context of the latest Send looked like at the time.
+type sendContext struct {
+	err   error
+	inTx  bool
+	until time.Duration // time left to the deadline; zero without one
+}
+
+func (m *fakeMailer) Send(ctx context.Context, msg Message) error {
+	m.last = sendContext{err: ctx.Err(), inTx: inTx(ctx)}
+	if d, ok := ctx.Deadline(); ok {
+		m.last.until = time.Until(d)
+	}
 	if m.err != nil {
 		return m.err
 	}
@@ -93,7 +111,8 @@ type fakeMembers struct {
 	ops  []string
 	// onLock stands for what other requests committed while this one waited
 	// for the member's lock.
-	onLock func()
+	onLock  func()
+	byIDErr error
 }
 
 func newFakeMembers() *fakeMembers { return &fakeMembers{byID: map[string]member.Member{}} }
@@ -122,7 +141,10 @@ func (f *fakeMembers) ByEmail(_ context.Context, email string) (member.Member, e
 	}
 	return member.Member{}, member.ErrMemberNotFound
 }
-func (f *fakeMembers) ByID(_ context.Context, id uuid.UUID) (member.Member, error) {
+func (f *fakeMembers) ByID(ctx context.Context, id uuid.UUID) (member.Member, error) {
+	if err := errors.Join(ctx.Err(), f.byIDErr); err != nil {
+		return member.Member{}, err
+	}
 	m, ok := f.byID[id.String()]
 	if !ok {
 		return member.Member{}, member.ErrMemberNotFound

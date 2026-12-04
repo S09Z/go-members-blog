@@ -24,6 +24,8 @@ const (
 	// session, for requests the browser sent at the same moment. Later use is
 	// treated as theft.
 	ReuseGrace = 10 * time.Second
+	// noticeTimeout bounds the mail sent after a password reset.
+	noticeTimeout = 10 * time.Second
 )
 
 // PasswordHasher hashes and verifies passwords.

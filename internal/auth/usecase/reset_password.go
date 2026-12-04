@@ -44,7 +44,8 @@ func (s *Service) RequestReset(ctx context.Context, email string) error {
 
 // ConfirmReset sets a new password from a reset token. Marking the token used,
 // storing the hash and revoking every session and refresh token happen in one
-// transaction. A bad token returns ErrTokenInvalid.
+// transaction; once it has committed the member is mailed a notice, and a
+// failure there is only logged. A bad token returns ErrTokenInvalid.
 func (s *Service) ConfirmReset(ctx context.Context, rawToken, newPassword string) error {
 	if err := s.checkPassword(ctx, newPassword); err != nil {
 		return err
@@ -53,7 +54,7 @@ func (s *Service) ConfirmReset(ctx context.Context, rawToken, newPassword string
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
-	_, err = s.consumeToken(ctx, rawToken, authdomain.PurposeReset, func(ctx context.Context, id uuid.UUID) error {
+	memberID, err := s.consumeToken(ctx, rawToken, authdomain.PurposeReset, func(ctx context.Context, id uuid.UUID) error {
 		if err := s.members.SetPasswordHash(ctx, id, hash); err != nil {
 			return fmt.Errorf("set password hash: %w", err)
 		}
@@ -65,5 +66,31 @@ func (s *Service) ConfirmReset(ctx context.Context, rawToken, newPassword string
 		}
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	s.notifyPasswordChanged(ctx, memberID)
+	return nil
+}
+
+// notifyPasswordChanged tells the member about a completed reset. The password
+// is already changed, so a failure is logged and not returned, and a client
+// that has gone away does not cancel the mail.
+func (s *Service) notifyPasswordChanged(ctx context.Context, memberID uuid.UUID) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	m, err := s.members.ByID(ctx, memberID)
+	if err != nil {
+		s.log.ErrorContext(ctx, "load member for password notice", "member_id", memberID, "error", err)
+		return
+	}
+	err = s.mailer.Send(ctx, Message{
+		To: m.Email, Subject: "Your password was changed",
+		TextBody: "Your password was changed and all sessions were signed out.\n" +
+			"If you did not do this, reset your password now:\n" + s.baseURL + "/reset\n",
+	})
+	if err != nil {
+		// The type only: a mail server's reply may quote the address.
+		s.log.ErrorContext(ctx, "send password notice", "member_id", memberID, "error_type", fmt.Sprintf("%T", err))
+	}
 }
