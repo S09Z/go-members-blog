@@ -19,7 +19,7 @@ they wrote each step, and the blog actually works end to end locally.
 
 ## Goals
 
-- Sign in with GitHub (OAuth 2.0 authorization-code flow, written by hand).
+- Sign in with GitHub or Google (OAuth 2.0 authorization-code flow, written by hand).
 - Sign up / sign in with email + password, with email verification and
   password reset.
 - One account per person: GitHub and email/password link to the same member
@@ -41,8 +41,7 @@ they wrote each step, and the blog actually works end to end locally.
 - Multiple paid tiers, annual plans, coupons, trials, taxes.
 - An admin web UI for writing posts (posts are Markdown files, see below).
 - Scaling beyond a personal blog (multi-region, queues, high-volume email).
-- Other OAuth providers (Google, etc.) — GitHub only, but the code should make
-  adding a second provider obvious.
+- Other OAuth providers — GitHub and Google only.
 
 ## Anti-goals (a failure even if it "works")
 
@@ -155,14 +154,44 @@ they wrote each step, and the blog actually works end to end locally.
 
 ### Sessions
 - Random 32-byte session token in an `HttpOnly`, `Secure`, `SameSite=Lax`
-  cookie (HTTPS works locally through Caddy, so `Secure` is always on). The DB stores only a SHA-256 hash of the token.
+  cookie named `__Host-session` (HTTPS works locally through Caddy, so `Secure` is always on). The DB stores only a SHA-256 hash of the token.
 - Session middleware loads the member on each request into the request
-  context. Sessions expire (e.g. 30 days, sliding).
-- Session ID rotates on sign-in. Sign-out deletes the DB row.
+  context. The session token expires after **15 minutes** of life. It is
+  renewed with a refresh token, not by sliding.
+- **Refresh token:** random 32-byte token in an `HttpOnly`, `Secure`,
+  `SameSite=Lax` cookie named `__Host-refresh` with `Path=/`. The DB stores its
+  SHA-256 hash with a 30-day expiry and a `family_id` (one per sign-in).
+- **Renewal:** there is no refresh endpoint. When a request has no live session
+  but carries a refresh token, the session middleware renews it and serves the
+  request as that member. Static assets and the health check never renew.
+- **Caching:** every response that goes through the session middleware carries
+  `Cache-Control: no-store`; static assets and the health check do not.
+- **Rotation:** each renewal issues a new session token and a new refresh token
+  and marks the old refresh token used (atomically, so only one request wins).
+- **Grace period and reuse detection:** a used refresh token presented again
+  within 10 seconds of its first use is treated as a parallel request: it gets
+  a new session token only. After that, reuse revokes every token in the family
+  and the request continues signed out. The accepted risk: a stolen token
+  replayed inside those 10 seconds obtains one 15-minute session.
+- Session ID rotates on sign-in, and a successful sign-in (password or
+  provider) revokes the sign-in the browser already had. Sign-out finds the
+  family from the refresh token (used or not) and deletes its session and
+  refresh rows. Password reset deletes all of the member's sessions and refresh
+  tokens.
 - CSRF: `SameSite=Lax` plus cross-origin request protection on every
   non-GET request (see Security libraries).
 
-### GitHub OAuth (hand-written)
+### Google and GitHub OAuth (hand-written)
+Both providers use the same hand-written authorization-code flow with `state`
+and PKCE; the provider adapters differ only in URLs, scopes and profile fields.
+
+**Google:** scope `openid email`; authorize at
+`accounts.google.com/o/oauth2/v2/auth`, token at `oauth2.googleapis.com/token`,
+profile from the ID token's `sub`, `email` and `email_verified` claims. Only
+`email_verified = true` may link or create an account. The Google flow also
+sends a `nonce` and checks it in the ID token.
+
+**GitHub:**
 1. `GET /auth/github` — generate random `state` (and PKCE verifier), store in a
    short-lived cookie, redirect to `github.com/login/oauth/authorize` with
    `scope=read:user user:email`.
@@ -175,10 +204,13 @@ they wrote each step, and the blog actually works end to end locally.
 
 ### Email + password
 - Sign-up stores argon2id hash, sends a verification link (single-use,
-  hashed, expiring token). Unverified members can sign in but are not linked
-  to OAuth accounts and cannot buy a plan until verified.
+  hashed, expiring token). The link opens a confirm page; only its button
+  (`POST /verify`) uses the token, so mail scanners that fetch links do not
+  verify anyone. Unverified members can sign in but are not linked to OAuth
+  accounts and cannot buy a plan until verified.
 - Password reset: same token mechanism, invalidates other sessions.
-- Basic sign-in rate limiting per IP + email (in-memory is fine locally).
+- Basic sign-in rate limiting: 10 per 15 minutes per IP plus 100 per hour per
+  account.
 
 ### Subscription (Stripe)
 1. `POST /billing/checkout` (signed-in, verified) — create/reuse Stripe
@@ -244,6 +276,7 @@ they wrote each step, and the blog actually works end to end locally.
 | Email | Mailpit | **Resend** (needs a sending domain with SPF, DKIM, DMARC) |
 | Stripe | test mode + Stripe CLI | test mode on Preview; test mode on Production until the owner switches to live |
 | GitHub OAuth | OAuth App for `blog.localhost` | separate OAuth App for the production domain |
+| Google OAuth | OAuth client for `blog.localhost` | separate OAuth client for the production domain |
 | Secrets | `.env` (git-ignored) | Vercel environment variables, split Preview / Production |
 
 - **Migrations:** run with goose from a GitHub Actions job on merge to
@@ -253,9 +286,10 @@ they wrote each step, and the blog actually works end to end locally.
   inside a Vercel function).
 - **Expired sessions/tokens cleanup:** a Vercel Cron Job calls a protected
   endpoint once a day.
-- **Preview deployments and GitHub sign-in:** preview URLs change per PR
-  and a GitHub OAuth App allows one callback URL, so GitHub sign-in is
-  disabled on Previews (email/password still works there). *(Builder's call.)*
+- **Preview deployments and OAuth sign-in:** preview URLs change per PR
+  and a callback URL must be registered exactly (a GitHub OAuth App allows
+  only one), so GitHub and Google sign-in are disabled on Previews
+  (email/password still works there). *(Builder's call.)*
 - **Stripe webhooks:** one endpoint per environment registered in the
   Stripe dashboard, each with its own signing secret.
 
@@ -447,6 +481,8 @@ CI), so the architecture can't drift silently.
 
 - Create a GitHub OAuth App (callback
   `https://blog.localhost/auth/github/callback`).
+- Create a Google OAuth client (callback
+  `https://blog.localhost/auth/google/callback`).
 - Stripe account in test mode: one Product with one monthly Price; Stripe CLI
   for `stripe listen --forward-to https://blog.localhost/webhooks/stripe`
   (with `--skip-verify` for Caddy's local certificate).

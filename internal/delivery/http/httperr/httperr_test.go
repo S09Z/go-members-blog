@@ -28,6 +28,33 @@ func TestRender_MapsKnownError(t *testing.T) {
 	}
 }
 
+func TestRender_MappingMessage(t *testing.T) {
+	tests := []struct {
+		name    string
+		message string
+		want    string
+	}{
+		{"replaces the default text", "Please start again.", "400 · Please start again."},
+		{"empty keeps the default text", "", "400 · Bad Request"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sentinel := errors.New("internal detail")
+			r := httperr.New(slog.New(slog.NewTextHandler(io.Discard, nil)),
+				httperr.Mapping{Err: sentinel, Status: http.StatusBadRequest, Message: tt.message})
+			rec := httptest.NewRecorder()
+			r.Render(rec, httptest.NewRequest(http.MethodGet, "/", nil), fmt.Errorf("do thing: %w", sentinel))
+			body := rec.Body.String()
+			if rec.Code != http.StatusBadRequest || !strings.Contains(body, tt.want) {
+				t.Fatalf("got %d, body without %q: %s", rec.Code, tt.want, body)
+			}
+			if strings.Contains(body, "internal detail") {
+				t.Fatal("internal error text must not reach the page")
+			}
+		})
+	}
+}
+
 func TestRender_UnknownErrorIs500WithoutDetails(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newRenderer().Render(rec, httptest.NewRequest(http.MethodGet, "/", nil), errors.New("pq: password authentication failed for user blog"))

@@ -17,3 +17,6 @@
 .idea/
 .vscode/
 .DS_Store
+
+# local design reference (mockups, design.md) — not part of the repo
+/resource/

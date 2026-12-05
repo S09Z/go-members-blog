@@ -1,0 +1,110 @@
+package db
+
+import (
+	"context"
+	"testing"
+
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+
+	"github.com/s09z/go-members-blog/db/migrations"
+)
+
+func TestMigrations_AuthTablesExist(t *testing.T) {
+	pool := NewTestDB(t)
+	for _, table := range []string{"members", "sessions", "email_tokens"} {
+		if !tableExists(t, pool, table) {
+			t.Errorf("table %s does not exist", table)
+		}
+	}
+}
+
+func TestMigrations_OAuthAccountsExist(t *testing.T) {
+	pool := NewTestDB(t)
+	if !tableExists(t, pool, "oauth_accounts") {
+		t.Fatal("table oauth_accounts does not exist")
+	}
+	ctx := context.Background()
+	id := "00000000-0000-0000-0000-0000000000a1"
+	if _, err := pool.Exec(ctx, `INSERT INTO members (id, email) VALUES ($1, 'oauth-check@example.com')`, id); err != nil {
+		t.Fatalf("insert member: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO oauth_accounts (member_id, provider, provider_user_id) VALUES ($1, 'bitbucket', '1')`, id); err == nil {
+		t.Error("insert with provider bitbucket succeeded, want CHECK violation")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO oauth_accounts (member_id, provider, provider_user_id) VALUES ($1, 'github', '1')`, id); err != nil {
+		t.Errorf("insert with provider github: %v", err)
+	}
+}
+
+func TestMigrations_RefreshTokensCapsExistingSessions(t *testing.T) {
+	pool := newSchema(t)
+	ctx := context.Background()
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	if _, err := provider.UpTo(ctx, 3); err != nil {
+		t.Fatalf("migrate to 3: %v", err)
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO members (id, email) VALUES ('00000000-0000-0000-0000-0000000000a1', 'a@example.com');
+		INSERT INTO sessions (token_hash, member_id, expires_at, created_at) VALUES
+			('\x01', '00000000-0000-0000-0000-0000000000a1', now() + interval '30 days', now()),
+			('\x02', '00000000-0000-0000-0000-0000000000a1', now() + interval '1 minute', now())`)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	if _, err := provider.UpTo(ctx, 4); err != nil {
+		t.Fatalf("migrate to 4: %v", err)
+	}
+
+	var longCapped, shortKept, noFamily bool
+	err = pool.QueryRow(ctx, `SELECT
+		(SELECT expires_at > now() + interval '14 minutes' AND expires_at <= now() + interval '15 minutes'
+			FROM sessions WHERE token_hash = '\x01'),
+		(SELECT expires_at <= now() + interval '1 minute' FROM sessions WHERE token_hash = '\x02'),
+		(SELECT bool_and(family_id IS NULL) FROM sessions)`).Scan(&longCapped, &shortKept, &noFamily)
+	if err != nil || !longCapped || !shortKept || !noFamily {
+		t.Fatalf("long capped %v, short kept %v, no family %v, %v", longCapped, shortKept, noFamily, err)
+	}
+	for _, index := range []string{"refresh_tokens_family_id_idx", "refresh_tokens_member_id_idx"} {
+		var found bool
+		err := pool.QueryRow(ctx, `SELECT to_regclass(current_schema() || '.' || $1) IS NOT NULL`, index).Scan(&found)
+		if err != nil || !found {
+			t.Errorf("index %s: found %v, %v", index, found, err)
+		}
+	}
+	// Deleting a member takes their refresh tokens along.
+	_, err = pool.Exec(ctx, `
+		INSERT INTO refresh_tokens (token_hash, family_id, member_id, expires_at, created_at)
+		VALUES ('\x03', gen_random_uuid(), '00000000-0000-0000-0000-0000000000a1', now(), now());
+		DELETE FROM members`)
+	if err != nil {
+		t.Fatalf("cascade: %v", err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM refresh_tokens`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("refresh tokens left = %d, %v", left, err)
+	}
+
+	if _, err := provider.DownTo(ctx, 3); err != nil {
+		t.Fatalf("migrate down: %v", err)
+	}
+	if tableExists(t, pool, "refresh_tokens") {
+		t.Fatal("down left refresh_tokens")
+	}
+	var familyColumns int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'sessions' AND column_name = 'family_id'`).
+		Scan(&familyColumns)
+	if err != nil || familyColumns != 0 {
+		t.Fatalf("down left sessions.family_id: %d, %v", familyColumns, err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("migrate up again: %v", err)
+	}
+}

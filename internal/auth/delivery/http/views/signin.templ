@@ -1,0 +1,71 @@
+// Package authviews holds the templ views for the auth feature.
+package authviews
+
+import (
+	sharedviews "github.com/s09z/go-members-blog/internal/delivery/http/views"
+	memberdomain "github.com/s09z/go-members-blog/internal/member/domain"
+)
+
+// FormData is what a form page needs. Passwords are never part of it, so they
+// can never be echoed back. Each field has at most one error message.
+type FormData struct {
+	Email         string
+	Token         string
+	EmailError    string
+	PasswordError string
+	FormError     string
+}
+
+// SignIn renders the sign-in form.
+templ SignIn(f FormData, viewer *memberdomain.Member, providerSignIn bool) {
+	@sharedviews.Layout("Sign in", viewer) {
+		<h1 class="text-3xl font-semibold">Sign in</h1>
+		<form method="post" action="/signin" class="mt-6 space-y-4">
+			@formError(f.FormError)
+			@emailField(f)
+			@passwordField("current-password", f.PasswordError)
+			<button type="submit" class="underline">Sign in</button>
+		</form>
+		@providerLinks(providerSignIn)
+		<p class="mt-6 text-sm">
+			<a href="/signup" class="underline">Create an account</a>
+			·
+			<a href="/reset" class="underline">Forgot your password?</a>
+		</p>
+	}
+}
+
+// providerLinks start a provider's flow. show must be false wherever the
+// provider routes are not mounted.
+templ providerLinks(show bool) {
+	if show {
+		<p class="mt-6"><a href="/auth/github" class="underline">Sign in with GitHub</a></p>
+		<p class="mt-2"><a href="/auth/google" class="underline">Sign in with Google</a></p>
+	}
+}
+
+templ formError(msg string) {
+	if msg != "" {
+		<p role="alert" class="text-red-700">{ msg }</p>
+	}
+}
+
+templ emailField(f FormData) {
+	<div>
+		<label for="email" class="block">Email</label>
+		<input id="email" name="email" type="email" value={ f.Email } autocomplete="email" required class="w-full border border-neutral-300 px-2 py-1"/>
+		if f.EmailError != "" {
+			<p role="alert" class="text-sm text-red-700">{ f.EmailError }</p>
+		}
+	</div>
+}
+
+templ passwordField(autocomplete string, errMsg string) {
+	<div>
+		<label for="password" class="block">Password</label>
+		<input id="password" name="password" type="password" autocomplete={ autocomplete } required class="w-full border border-neutral-300 px-2 py-1"/>
+		if errMsg != "" {
+			<p role="alert" class="text-sm text-red-700">{ errMsg }</p>
+		}
+	</div>
+}
