@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -205,7 +206,8 @@ func (h *Handler) resetRequest(w http.ResponseWriter, r *http.Request) {
 		if err := h.Service.RequestReset(r.Context(), email); err != nil {
 			// Only known addresses reach the mailer, so surfacing this error
 			// would reveal which addresses exist. Log it and answer as usual.
-			h.Logger.ErrorContext(r.Context(), "request password reset", "error", err)
+			// Only the type: a mail server's reply can quote the address.
+			h.Logger.ErrorContext(r.Context(), "request password reset", "error_type", fmt.Sprintf("%T", err))
 		}
 	}
 	pad(r.Context(), h.Clock, start, h.resetFloor)
