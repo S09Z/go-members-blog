@@ -42,25 +42,40 @@ English).
 - [x] Design spec approved
 - [x] Roadmap (7 plans) and Plan 1 (Foundation) written
 - [x] Plan 1 — Foundation: Tasks 1–6 built and tested locally; Task 7 files written
-      (CI, deploy workflow, ADRs, ASVS tracker) but **not yet run on GitHub/Vercel**
-      (needs the owner steps below)
+      (CI, deploy workflow, ADRs, ASVS tracker). CI runs on GitHub and passes on
+      `main`; the Deploy workflow fails (see "Deploy" below)
 - [x] Plan 2 — Email + password auth: built and reviewed on branch
       `feat/email-password-auth` (commits ad71f08..7d9a93c)
       Verification: integration flow test passes with `TEST_DATABASE_URL`; `make lint`
       0 issues; `make check-generated` passes; `make vuln` passes since PR #21 moved
       `go.mod` from go1.26.0 to 1.26.11 (re-run on `development` 2026-12-01: no
-      vulnerabilities found). **Not yet merged to main or deployed**; the
-      owner to-do list below is still open.
-- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–9 built (GitHub and Google
+      vulnerabilities found). Merged to `main` (PRs #14 and #46, 2026-12-05/06);
+      **not yet deployed**.
+- [ ] Plan 3 — GitHub and Google OAuth: Tasks 1–9 built and merged to `main`
+      (PR #46, 2026-12-06). GitHub and Google
       sign-in create a session; their routes are not mounted when
       `APP_ENV=preview`; sessions last 15 minutes and the session middleware
       renews them with a rotating refresh token, migration 00004; both
       callbacks share a limit of 10 per 15 minutes per IP; end-to-end tests
       run against fake providers and ASVS rows are in
-      `docs/security/asvs.md`). Not tried against real Google. Owner decision
-      pending: whether Google linking should trust `email_verified` for any
-      email domain
-- [ ] Plans 4–7: not yet written (written one at a time, after the previous ships)
+      `docs/security/asvs.md`. Follow-up hardening merged: PR #40 (breach
+      check errors), PR #41 (sign-in limits, revocation, `no-store`, `__Host-`
+      cookies). Still open: PR #42 (reset hardening) and PR #43 (refresh
+      hardening), both waiting for human review. Not done yet: not tried against
+      real Google; not deployed; owner decision pending on whether Google
+      linking should trust `email_verified` for any email domain
+- [ ] Deploy: the Deploy workflow on `main` fails at `goose up (production
+      database)`. goose tries a local Unix socket, which means
+      `PROD_DATABASE_URL` is empty. `migrate-preview` fails on every open PR
+      for the same reason (`PREVIEW_DATABASE_URL`). Needs the owner's secrets
+      (see owner to-dos)
+- [ ] Plan 4 — Billing: not yet written
+- [ ] Plan 5 — Newsletter: spec and plan drafted ahead of Plan 4 (draft PR
+      #44; its `secrets` check fails because gitleaks flags the test constant
+      `goodNewsletterSecret`), and the migration task is started (draft PR #45).
+      **This breaks the roadmap rule that a plan is written only after the
+      previous one ships; the owner should confirm or pause it**
+- [ ] Plans 6–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the
 auth and billing plans (2–4).
