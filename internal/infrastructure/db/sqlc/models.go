@@ -29,6 +29,19 @@ type Member struct {
 	CreatedAt        time.Time
 }
 
+type NewsletterOptin struct {
+	MemberID   pgtype.UUID
+	OptedInAt  time.Time
+	OptedOutAt pgtype.Timestamptz
+	Source     string
+}
+
+type NewsletterSend struct {
+	PostSlug  string
+	MemberID  pgtype.UUID
+	ClaimedAt time.Time
+}
+
 type OauthAccount struct {
 	MemberID       pgtype.UUID
 	Provider       string

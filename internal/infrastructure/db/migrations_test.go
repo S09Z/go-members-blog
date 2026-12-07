@@ -174,3 +174,34 @@ func TestMigrations_RefreshTokensCappedAt30DaysFromSignIn(t *testing.T) {
 		t.Fatalf("saw %d tokens, %v", seen, err)
 	}
 }
+
+func TestMigrations_NewsletterTables(t *testing.T) {
+	pool := NewTestDB(t)
+	for _, table := range []string{"newsletter_optins", "newsletter_sends"} {
+		if !tableExists(t, pool, table) {
+			t.Fatalf("table %s does not exist", table)
+		}
+	}
+	ctx := context.Background()
+	id := "00000000-0000-0000-0000-0000000000b1"
+	if _, err := pool.Exec(ctx, `INSERT INTO members (id, email) VALUES ($1, 'news-check@example.com')`, id); err != nil {
+		t.Fatalf("insert member: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO newsletter_optins (member_id, opted_in_at, source) VALUES ($1, now(), 'account')`, id); err != nil {
+		t.Fatalf("insert optin: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO newsletter_sends (post_slug, member_id, claimed_at) VALUES ('p', $1, now())`, id); err != nil {
+		t.Fatalf("insert send: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO newsletter_sends (post_slug, member_id, claimed_at) VALUES ('p', $1, now())`, id); err == nil {
+		t.Error("a second claim for the same post and member succeeded, want primary key violation")
+	}
+	// Deleting the member removes both rows.
+	if _, err := pool.Exec(ctx, `DELETE FROM members WHERE id = $1`, id); err != nil {
+		t.Fatalf("delete member: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM newsletter_optins) + (SELECT count(*) FROM newsletter_sends)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows left after member delete: n=%d err=%v", n, err)
+	}
+}
