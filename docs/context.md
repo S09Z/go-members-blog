@@ -83,9 +83,7 @@ auth and billing plans (2–4).
 ## Open items / owner to-dos
 
 - Repository: `S09Z/go-members-blog` (module `github.com/s09z/go-members-blog`).
-  It was empty when cloned; Plan 1's branch `feat/foundation` still has to be
-  pushed (needs push access). **This container is ephemeral — push before the
-  session ends.**
+  Plan 1's branch `feat/foundation` is pushed and its commits are in `main`.
 - Vercel project (Framework Preset: Go — confirm against Vercel's current Go
   docs, which could not be fetched here), Neon (prod + preview branches),
   Resend account + verified domain, two GitHub OAuth Apps (local, production),
