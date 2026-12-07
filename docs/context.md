@@ -35,7 +35,7 @@ English).
 | Newsletter | Members only, opt-in from account page, PDPA consent recorded, sent by a GitHub Actions job |
 | Proxy / deploy | Caddy locally (`https://blog.localhost`); Vercel in production (Go preset), Resend for mail; migrations via GitHub Actions before deploy; GitHub and Google sign-in disabled on Preview |
 | Standards | OWASP Top 10:2025, ASVS 5.0 (L2 auth/session/OAuth, L1 access/input), RFC 9700, NIST 800-63B, PDPA, PCI via Stripe Checkout only |
-| Process | GitHub Flow, CI, Dependabot, Conventional Commits, ADRs |
+| Process | Local work happens on `development`: commit and push when a sub-task is done, then release it through a PR from `development` to `main` (decided 2026-12-07, replaces GitHub Flow). CI, Dependabot, Conventional Commits, ADRs |
 
 ## Status
 
