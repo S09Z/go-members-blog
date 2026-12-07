@@ -84,7 +84,7 @@ func (e googleEnv) start(t *testing.T) (url.Values, *http.Cookie) {
 	e.fake.Claims = map[string]any{
 		"iss": "https://accounts.google.com", "aud": "client-id", "sub": "12345",
 		"exp": time.Now().Add(time.Hour).Unix(), "nonce": location.Query().Get("nonce"),
-		"email": "reader@example.com", "email_verified": true,
+		"email": "reader@example.com", "email_verified": true, "hd": "example.com",
 	}
 	return url.Values{"state": {state}, "code": {testCode}}, &http.Cookie{Name: c.Name, Value: c.Value}
 }

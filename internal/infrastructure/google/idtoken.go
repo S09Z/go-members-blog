@@ -29,7 +29,7 @@ const (
 // account it vouches for. verifier is the PKCE verifier of the same attempt,
 // from which the expected nonce follows. No claim is used unless the signature
 // and every claim check passed. The email is reported only when Google says it
-// is verified.
+// is verified and is authoritative for it: a Gmail address, or a Workspace one.
 //
 // Errors are fixed texts: they never quote the token or a claim.
 func (c *Client) Profile(ctx context.Context, idToken, verifier string) (usecase.ProviderProfile, error) {
@@ -169,8 +169,18 @@ func (c *Client) checkClaims(payload []byte, wantNonce string) (usecase.Provider
 
 	profile := usecase.ProviderProfile{Provider: usecase.ProviderGoogle, ProviderUserID: sub}
 	// Only the JSON boolean true counts, not "true" or 1.
-	if email, ok := claims["email"].(string); ok && email != "" && claims["email_verified"] == true {
+	if email, ok := claims["email"].(string); ok && email != "" && claims["email_verified"] == true && authoritative(email, claims["hd"]) {
 		profile.Email, profile.EmailVerified = email, true
 	}
 	return profile, nil
+}
+
+// authoritative reports whether Google runs the mailbox: gmail.com, or a
+// Workspace domain, named by the hd claim. For any other address email_verified
+// only says it was checked once, and it may have changed hands since.
+func authoritative(email string, hd any) bool {
+	if domain, ok := hd.(string); ok && domain != "" {
+		return true
+	}
+	return strings.HasSuffix(strings.ToLower(email), "@gmail.com")
 }

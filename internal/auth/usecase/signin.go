@@ -60,7 +60,7 @@ func (s *Service) startPasswordSession(ctx context.Context, memberID, verifiedHa
 		if subtle.ConstantTimeCompare([]byte(m.PasswordHash), []byte(verifiedHash)) != 1 {
 			return authdomain.ErrInvalidCredentials
 		}
-		tokens, err = s.issueTokens(ctx, id, uuid.New(), s.clock.Now())
+		tokens, err = s.issueSignIn(ctx, id)
 		return err
 	})
 	if err != nil {

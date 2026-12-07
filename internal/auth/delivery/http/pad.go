@@ -5,10 +5,15 @@ import (
 	"time"
 )
 
-// MinResponseTime is the least time a sign-up or reset-request response takes,
-// whichever branch ran. Without it the response time would reveal whether an
-// address is registered (a registered address does extra database and mail work).
-const MinResponseTime = time.Second
+// The least time a response takes, whichever branch ran. Without it the
+// response time would reveal whether an address is registered (a registered
+// address does extra database and mail work).
+const (
+	MinResponseTime = time.Second // sign-up
+	// ResetResponseTime is for reset requests, where only a registered address
+	// is mailed. It exceeds usecase.ResetMailTimeout.
+	ResetResponseTime = 3 * time.Second
+)
 
 // Clock reports the current time.
 type Clock interface {
