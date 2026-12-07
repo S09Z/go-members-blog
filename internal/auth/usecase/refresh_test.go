@@ -157,8 +157,8 @@ func TestRefresh_RotatesToken(t *testing.T) {
 		t.Fatalf("old token used at %v, want now", used)
 	}
 	next := e.refreshRow(t, r.Tokens.Refresh)
-	if next.FamilyID != family || next.UsedAt != nil || !next.ExpiresAt.Equal(e.clock.t.Add(RefreshTTL)) {
-		t.Fatalf("new token %+v, want family %q, unused, 30 days from now", next, family)
+	if next.FamilyID != family || next.UsedAt != nil || !next.ExpiresAt.Equal(e.refreshRow(t, tok.Refresh).ExpiresAt) {
+		t.Fatalf("new token %+v, want family %q, unused, the sign-in's expiry", next, family)
 	}
 	if m, err := e.svc.Authenticate(context.Background(), r.Tokens.Session); err != nil || m.Email != "a@x.com" {
 		t.Fatalf("new session: %q, %v", m.Email, err)

@@ -13,6 +13,9 @@
 # agent scratch space
 /.superpowers/
 
+# vercel link output (project ids)
+.vercel/
+
 # editor / OS
 .idea/
 .vscode/

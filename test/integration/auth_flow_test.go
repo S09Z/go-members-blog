@@ -274,6 +274,9 @@ func TestAuthFlow_SignUpVerifySignInResetSignOut(t *testing.T) {
 	// Confirm a new password: the old session stops working.
 	wantStatus(t, "confirm reset", do(h, http.MethodPost, "/reset/confirm", "",
 		url.Values{"token": {u.Query().Get("token")}, "password": {newPassword}}), http.StatusOK)
+	if notice := lastLink(t, mailer, email, "Your password was changed"); notice != "/reset" {
+		t.Fatalf("password notice links to %q, want /reset", notice)
+	}
 	wantRedirect(t, "old session after reset", do(h, http.MethodGet, "/account", oldSession, nil), "/signin")
 	rec = withCookies(h, http.MethodGet, "/account", "", oldRefresh)
 	wantRedirect(t, "old refresh token after reset", rec, "/signin")

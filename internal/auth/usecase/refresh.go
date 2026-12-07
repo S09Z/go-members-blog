@@ -24,6 +24,9 @@ type Renewal struct {
 //     same moment as the one that used it: a new session only.
 //   - A token used longer ago has been copied, so its whole family is revoked.
 //
+// What a renewal issues ends when the presented token does, so a sign-in ends
+// RefreshTTL after it began.
+//
 // An unknown, expired or reused token returns authdomain.ErrSessionNotFound.
 func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal, error) {
 	hash := authdomain.HashToken(rawRefreshToken)
@@ -41,6 +44,7 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal,
 	}
 
 	var renewal Renewal
+	var familyID uuid.UUID
 	reused := false
 	err = s.withMemberLock(ctx, memberID, func(ctx context.Context) error {
 		// Read again: it may have been used or revoked while we waited.
@@ -48,7 +52,7 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal,
 		if err != nil {
 			return fmt.Errorf("read refresh token: %w", err)
 		}
-		familyID, err := uuid.Parse(t.FamilyID)
+		familyID, err = uuid.Parse(t.FamilyID)
 		if err != nil {
 			return fmt.Errorf("parse family id: %w", err)
 		}
@@ -60,12 +64,12 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal,
 		case !t.ExpiresAt.After(now):
 			return authdomain.ErrSessionNotFound
 		case t.UsedAt != nil:
-			renewal.Tokens.Session, err = s.issueSession(ctx, memberID, familyID, now)
+			renewal.Tokens.Session, err = s.issueSession(ctx, memberID, familyID, now, t.ExpiresAt)
 		default:
 			if err := s.refresh.MarkUsed(ctx, hash, now); err != nil {
 				return fmt.Errorf("use refresh token: %w", err)
 			}
-			renewal.Tokens, err = s.issueTokens(ctx, memberID, familyID, now)
+			renewal.Tokens, err = s.issueTokens(ctx, memberID, familyID, now, t.ExpiresAt)
 		}
 		if err != nil {
 			return err
@@ -79,6 +83,9 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Renewal,
 		return Renewal{}, fmt.Errorf("renew session: %w", err)
 	}
 	if reused {
+		// Logged only now that the transaction has committed. Never add a token,
+		// a token hash or an email.
+		s.log.WarnContext(ctx, "refresh token reused; sign-in revoked", "member_id", memberID, "family_id", familyID)
 		return Renewal{}, authdomain.ErrSessionNotFound
 	}
 	return renewal, nil
