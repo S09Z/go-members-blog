@@ -60,10 +60,12 @@ English).
       run against fake providers and ASVS rows are in
       `docs/security/asvs.md`. Follow-up hardening merged: PR #40 (breach
       check errors), PR #41 (sign-in limits, revocation, `no-store`, `__Host-`
-      cookies). Still open: PR #42 (reset hardening) and PR #43 (refresh
-      hardening), both waiting for human review. Not done yet: not tried against
-      real Google; not deployed; owner decision pending on whether Google
-      linking should trust `email_verified` for any email domain
+      cookies). Merged to `development` 2026-12-07, **not yet in `main`**: PR #42
+      (reset hardening), PR #43 (sign-in capped at 30 days, reuse logged,
+      migration 00005; strict reuse detection kept) and PR #53 (a Google email
+      is trusted only for `@gmail.com` or Workspace accounts). Left before this
+      is ticked: `development` into `main`, try real GitHub and Google sign-in,
+      deploy
 - [ ] Deploy: the Deploy workflow on `main` fails at `goose up (production
       database)`. goose tries a local Unix socket, which means
       `PROD_DATABASE_URL` is empty. `migrate-preview` fails on every open PR
