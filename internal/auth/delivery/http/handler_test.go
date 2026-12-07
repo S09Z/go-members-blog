@@ -93,7 +93,7 @@ func newEnvWith(t *testing.T, allow bool, configure func(*Deps)) env {
 	}
 	configure(&deps)
 	h := New(deps)
-	h.floor = 0
+	h.floor, h.resetFloor = 0, 0
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return env{svc: svc, mux: mux}

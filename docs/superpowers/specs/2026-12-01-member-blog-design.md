@@ -209,7 +209,11 @@ sends a `nonce` and checks it in the ID token.
   (`POST /verify`) uses the token, so mail scanners that fetch links do not
   verify anyone. Unverified members can sign in but are not linked to OAuth
   accounts and cannot buy a plan until verified.
-- Password reset: same token mechanism, invalidates other sessions.
+- Password reset: same token mechanism, invalidates other sessions. Requests
+  are limited per IP (5 per hour) and to 3 per hour per account (beyond that nothing is
+  sent, silently). Only one reset link is live at a time. The member gets a
+  notification mail after a reset. A reset-request response takes at least
+  3 seconds, and sending its mail times out after 2.5 seconds.
 - Basic sign-in rate limiting: 10 per 15 minutes per IP plus 100 per hour per
   account.
 
