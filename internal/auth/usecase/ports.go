@@ -22,10 +22,16 @@ const (
 	// renewals pass its end on to the tokens they issue, and no session outlives
 	// it.
 	RefreshTTL = 30 * 24 * time.Hour
-	// ReuseGrace is how long after its latest rotation a refresh token still
-	// renews a session, for requests the browser sent at the same moment. Later
-	// use is a lost response or theft; Refresh tells them apart.
+	// ReuseGrace is how long after its first use a refresh token still renews a
+	// session, for requests the browser sent at the same moment. Later use is
+	// treated as theft.
 	ReuseGrace = 10 * time.Second
+	// ResetMailTimeout bounds sending a reset link. It stays under the reset
+	// response's minimum time, so a slow mail server does not show which
+	// addresses are registered.
+	ResetMailTimeout = 2500 * time.Millisecond
+	// noticeTimeout bounds the mail sent after a password reset.
+	noticeTimeout = 10 * time.Second
 )
 
 // PasswordHasher hashes and verifies passwords.
@@ -103,14 +109,6 @@ type RefreshTokenRepository interface {
 	// MarkUsed records the first use of an unused, unexpired token; for any
 	// other it returns authdomain.ErrSessionNotFound.
 	MarkUsed(ctx context.Context, hash []byte, at time.Time) error
-	// SetSuccessor records which token replaced a used one, and moves its time
-	// of use to at; for a token that is unused or superseded it returns
-	// authdomain.ErrSessionNotFound.
-	SetSuccessor(ctx context.Context, hash, successor []byte, at time.Time) error
-	// Supersede marks an unused token as replaced without having been presented;
-	// for a token that is used or already superseded it returns
-	// authdomain.ErrSessionNotFound.
-	Supersede(ctx context.Context, hash []byte, at time.Time) error
 	DeleteFamily(ctx context.Context, familyID uuid.UUID) error
 	DeleteAllForMember(ctx context.Context, memberID uuid.UUID) error
 }

@@ -79,55 +79,6 @@ func TestRefreshRepo_MarkUsedWorksOnceAndOnlyBeforeExpiry(t *testing.T) {
 	}
 }
 
-func TestRefreshRepo_SuccessorAndSupersede(t *testing.T) {
-	ctx := context.Background()
-	pool := db.NewTestDB(t)
-	repo := NewRefreshRepo(db.NewTxManager(pool))
-	member, family := seedMember(t, pool), uuid.New()
-	for _, raw := range []string{"old", "next", "third"} {
-		if err := repo.Create(ctx, refreshToken(raw, member, family)); err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-	}
-	next, third := domain.HashToken("next"), domain.HashToken("third")
-	wantNotFound := func(name string, err error) {
-		t.Helper()
-		if !errors.Is(err, domain.ErrSessionNotFound) {
-			t.Errorf("%s: err = %v, want ErrSessionNotFound", name, err)
-		}
-	}
-	got, err := repo.ByHash(ctx, domain.HashToken("old"))
-	if err != nil || got.SuccessorHash != nil || got.SupersededAt != nil {
-		t.Fatalf("new token: successor %t, superseded %v, %v", got.SuccessorHash != nil, got.SupersededAt, err)
-	}
-
-	wantNotFound("successor of an unused token", repo.SetSuccessor(ctx, domain.HashToken("old"), next, now))
-	if err := repo.MarkUsed(ctx, domain.HashToken("old"), now); err != nil {
-		t.Fatalf("MarkUsed: %v", err)
-	}
-	wantNotFound("supersede a used token", repo.Supersede(ctx, domain.HashToken("old"), now))
-	later := now.Add(time.Minute)
-	for _, successor := range [][]byte{next, third} { // the second replaces the first
-		if err := repo.SetSuccessor(ctx, domain.HashToken("old"), successor, later); err != nil {
-			t.Fatalf("SetSuccessor: %v", err)
-		}
-	}
-	got, err = repo.ByHash(ctx, domain.HashToken("old"))
-	if err != nil || string(got.SuccessorHash) != string(third) || got.UsedAt == nil || !got.UsedAt.Equal(later) {
-		t.Fatalf("used token: used at %v, %v; want the latest successor and time", got.UsedAt, err)
-	}
-
-	if err := repo.Supersede(ctx, next, later); err != nil {
-		t.Fatalf("Supersede: %v", err)
-	}
-	wantNotFound("supersede twice", repo.Supersede(ctx, next, later))
-	wantNotFound("supersede unknown", repo.Supersede(ctx, domain.HashToken("other"), later))
-	got, err = repo.ByHash(ctx, next)
-	if err != nil || got.UsedAt != nil || got.SupersededAt == nil || !got.SupersededAt.Equal(later) {
-		t.Fatalf("superseded token: used %v, superseded %v, %v", got.UsedAt, got.SupersededAt, err)
-	}
-}
-
 func TestRefreshRepo_Deletes(t *testing.T) {
 	ctx := context.Background()
 	pool := db.NewTestDB(t)

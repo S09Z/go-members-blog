@@ -48,12 +48,6 @@ func TestRefresh_RenewalNearTheEndDoesNotOutliveSignIn(t *testing.T) {
 			e.mustRefresh(t, tok.Refresh)
 			return e.mustRefresh(t, tok.Refresh)
 		}},
-		{"recovery", func(t *testing.T, e *env, tok Tokens) Renewal {
-			e.clock.t = e.clock.t.Add(signInLifetime - left - beyondGrace)
-			e.mustRefresh(t, tok.Refresh)
-			e.clock.t = e.clock.t.Add(beyondGrace)
-			return e.mustRefresh(t, tok.Refresh)
-		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

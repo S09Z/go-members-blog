@@ -43,8 +43,7 @@ func (s *Service) issueSignIn(ctx context.Context, memberID uuid.UUID) (Tokens, 
 }
 
 // issueTokens stores a new session and refresh token in the family, neither
-// outliving end, the end of the sign-in. It must run inside a transaction. authdomain.HashToken of the returned refresh token is
-// the hash it is stored under.
+// outliving end, the end of the sign-in. It must run inside a transaction.
 func (s *Service) issueTokens(ctx context.Context, memberID, familyID uuid.UUID, now, end time.Time) (Tokens, error) {
 	session, err := s.issueSession(ctx, memberID, familyID, now, end)
 	if err != nil {

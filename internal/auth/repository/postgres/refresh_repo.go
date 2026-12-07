@@ -67,11 +67,6 @@ func (r *RefreshRepo) ByHash(ctx context.Context, hash []byte) (domain.RefreshTo
 		at := row.UsedAt.Time
 		t.UsedAt = &at
 	}
-	t.SuccessorHash = row.SuccessorHash
-	if row.SupersededAt.Valid {
-		at := row.SupersededAt.Time
-		t.SupersededAt = &at
-	}
 	return t, nil
 }
 
@@ -88,40 +83,6 @@ func (r *RefreshRepo) MarkUsed(ctx context.Context, hash []byte, at time.Time) e
 	}
 	if err != nil {
 		return fmt.Errorf("mark refresh token used: %w", err)
-	}
-	return nil
-}
-
-// SetSuccessor records the token that replaced a used one and moves its time of
-// use to at. An unused, superseded or unknown token gives
-// domain.ErrSessionNotFound.
-func (r *RefreshRepo) SetSuccessor(ctx context.Context, hash, successor []byte, at time.Time) error {
-	_, err := r.tx.Q(ctx).SetRefreshTokenSuccessor(ctx, sqlc.SetRefreshTokenSuccessorParams{
-		SuccessorHash: successor,
-		UsedAt:        pgtype.Timestamptz{Time: at, Valid: true},
-		TokenHash:     hash,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ErrSessionNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("set refresh token successor: %w", err)
-	}
-	return nil
-}
-
-// Supersede marks an unused token as replaced without having been presented. A
-// used, superseded or unknown token gives domain.ErrSessionNotFound.
-func (r *RefreshRepo) Supersede(ctx context.Context, hash []byte, at time.Time) error {
-	_, err := r.tx.Q(ctx).SupersedeRefreshToken(ctx, sqlc.SupersedeRefreshTokenParams{
-		SupersededAt: pgtype.Timestamptz{Time: at, Valid: true},
-		TokenHash:    hash,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ErrSessionNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("supersede refresh token: %w", err)
 	}
 	return nil
 }

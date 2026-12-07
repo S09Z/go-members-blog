@@ -36,8 +36,9 @@ they wrote each step, and the blog actually works end to end locally.
 
 ## Non-goals
 
-- Visual design. The design is frozen; pages use plain, minimal HTML/CSS
-  until a design is chosen later. Templates should be easy to restyle.
+- Features from the design mockups: only their look is adopted, after Plan 4.
+  Until then pages use plain, minimal HTML/CSS; templates should be easy to
+  restyle.
 - Multiple paid tiers, annual plans, coupons, trials, taxes.
 - An admin web UI for writing posts (posts are Markdown files, see below).
 - Scaling beyond a personal blog (multi-region, queues, high-volume email).
@@ -171,32 +172,16 @@ they wrote each step, and the blog actually works end to end locally.
   request as that member. Static assets and the health check never renew.
 - **Caching:** every response that goes through the session middleware carries
   `Cache-Control: no-store`; static assets and the health check do not.
-- **Rotation:** each renewal issues a new session token and a new refresh token,
-  marks the old refresh token used and records the new one as its successor
-  (atomically, so only one request wins).
-- **Grace period:** a used refresh token presented again within 10 seconds of
-  its latest rotation is treated as a parallel request: it gets a new session
-  token only.
-- **Lost response:** after those 10 seconds, if the used token has not expired
-  and its successor is still there, never presented, the browser is taken to
-  have missed the answer. The successor is marked superseded, a new session and
-  refresh token are issued and recorded as the successor, and the 10 seconds
-  start again. This is logged at info level.
-- **Reuse detection:** the whole family is revoked, and the request continues
-  signed out, when a superseded token is presented (at any time), or a used
-  token is presented after the 10 seconds and cannot be recovered: its successor
-  was used, superseded, missing or never recorded, or the token has expired. A
-  warning is logged. Both log lines carry the member and family ids only.
-- **Accepted risks.** The server cannot tell a lost response from a thief:
-  - Someone holding a used token whose successor the real browser has but has
-    not yet presented (the browser is idle) can recover it. The thief then keeps
-    access, rotating their own tokens, until the real browser comes back with
-    the superseded token, or until the 30-day end if it never does.
-  - If instead the thief rotates a token first and the browser then recovers it,
-    the theft shows only if the thief presents the superseded token. Sessions
-    already issued to the thief last until their own expiry, at most 15 minutes.
-  - Within the 10 seconds after a rotation or recovery, **each** replay of the
-    old token yields another 15-minute session, not just one.
+- **Rotation:** each renewal issues a new session token and a new refresh token
+  and marks the old refresh token used (atomically, so only one request wins).
+- **Grace period and reuse detection:** a used refresh token presented again
+  within 10 seconds of its first use is treated as a parallel request: it gets
+  a new session token only. After that, reuse revokes every token in the family
+  and the request continues signed out. The accepted risk: a stolen token
+  replayed inside those 10 seconds obtains one 15-minute session. A revocation for reuse
+  is logged as a warning with the member and family ids only. A renewal whose
+  response is lost therefore signs the member out at the next renewal; that is
+  accepted rather than letting a used token be replaced (decided 2026-12-07).
 - Session ID rotates on sign-in, and a successful sign-in (password or
   provider) revokes the sign-in the browser already had. Sign-out finds the
   family from the refresh token (used or not) and deletes its session and
@@ -232,7 +217,11 @@ sends a `nonce` and checks it in the ID token.
   (`POST /verify`) uses the token, so mail scanners that fetch links do not
   verify anyone. Unverified members can sign in but are not linked to OAuth
   accounts and cannot buy a plan until verified.
-- Password reset: same token mechanism, invalidates other sessions.
+- Password reset: same token mechanism, invalidates other sessions. Requests
+  are limited per IP (5 per hour) and to 3 per hour per account (beyond that nothing is
+  sent, silently). Only one reset link is live at a time. The member gets a
+  notification mail after a reset. A reset-request response takes at least
+  3 seconds, and sending its mail times out after 2.5 seconds.
 - Basic sign-in rate limiting: 10 per 15 minutes per IP plus 100 per hour per
   account.
 
@@ -541,4 +530,5 @@ CI), so the architecture can't drift silently.
 | Standards and process | Changed: **ASVS Level 2** for auth, session and OAuth chapters |
 | Architecture | Changed: **full Clean Architecture** (domain / usecase / repository / delivery per feature) |
 | Owner's Go level | Comfortable — plan stays concise, explanations focus on OAuth, sessions and Stripe |
+| Visual design | Changed: adopt the **look only** of the owner's mockups, after Plan 4; scope and behaviour follow this spec |
 

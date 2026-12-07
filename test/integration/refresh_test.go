@@ -217,7 +217,7 @@ func TestRefresh_RevocationSurvivesTheError(t *testing.T) {
 	e := newRefreshEnv(t)
 	tok, other := e.signIn(t), e.signIn(t)
 	family := e.family(t, tok.Refresh)
-	e.refresh(t, e.refresh(t, tok.Refresh).Tokens.Refresh) // the successor was used
+	e.refresh(t, tok.Refresh)
 	e.clock.advance(11 * time.Second)
 
 	_, err := e.auth.Refresh(context.Background(), tok.Refresh)
@@ -276,105 +276,6 @@ func TestRefresh_ConcurrentRenewalsMakeOneRefreshToken(t *testing.T) {
 		// The sign-in's pair, one successor and one session per request.
 		e.wantRows(t, family, 1+requests, 2)
 	}
-}
-
-// Parallel requests carry the same old token after its successor was lost: one
-// recovers, and the rest must not supersede what it issued.
-func TestRefresh_ConcurrentRecoveriesLeaveOneLiveToken(t *testing.T) {
-	e := newRefreshEnv(t)
-	const requests = 8
-	for round := range 10 {
-		tok := e.signIn(t)
-		family := e.family(t, tok.Refresh)
-		e.refresh(t, tok.Refresh) // the answer never reaches the browser
-		e.clock.advance(11 * time.Second)
-		renewals := make([]authusecase.Renewal, requests)
-		errs := make([]error, requests)
-		fns := make([]func(), requests)
-		for i := range fns {
-			fns[i] = func() { renewals[i], errs[i] = e.auth.Refresh(context.Background(), tok.Refresh) }
-		}
-
-		together(fns...)
-
-		var issued []string
-		for i, r := range renewals {
-			if errs[i] != nil || r.Tokens.Session == "" || r.Member.ID != e.member {
-				t.Fatalf("round %d request %d: session %t, %v; want all to stay signed in",
-					round, i, r.Tokens.Session != "", errs[i])
-			}
-			if r.Tokens.Refresh != "" {
-				issued = append(issued, r.Tokens.Refresh)
-			}
-		}
-		if len(issued) != 1 {
-			t.Fatalf("round %d: %d new refresh tokens, want exactly 1", round, len(issued))
-		}
-		// The sign-in's session, the lost one and one per request; the first,
-		// the lost and the recovered refresh token.
-		e.wantRows(t, family, 2+requests, 3)
-		if live := e.liveRefresh(t, family); live != 1 {
-			t.Fatalf("round %d: %d live refresh tokens, want 1", round, live)
-		}
-		e.refresh(t, issued[0])
-	}
-}
-
-// liveRefresh counts the refresh tokens of a family that are neither used nor
-// superseded.
-func (e refreshEnv) liveRefresh(t *testing.T, family uuid.UUID) int {
-	t.Helper()
-	var n int
-	err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM refresh_tokens
-		WHERE family_id = $1 AND used_at IS NULL AND superseded_at IS NULL`, family).Scan(&n)
-	if err != nil {
-		t.Fatalf("count live refresh tokens: %v", err)
-	}
-	return n
-}
-
-// A recovery that fails at its last write leaves everything as it was.
-func TestRefresh_FailedRecoveryChangesNothing(t *testing.T) {
-	e := newRefreshEnv(t)
-	ctx := context.Background()
-	tok := e.signIn(t)
-	family := e.family(t, tok.Refresh)
-	lost := e.refresh(t, tok.Refresh)
-	e.clock.advance(11 * time.Second)
-	snapshot := func() string {
-		t.Helper()
-		var s string
-		err := e.pool.QueryRow(ctx, `SELECT
-			(SELECT string_agg(r::text, ';' ORDER BY r.token_hash) FROM refresh_tokens r) || '|' ||
-			(SELECT string_agg(s::text, ';' ORDER BY s.token_hash) FROM sessions s)`).Scan(&s)
-		if err != nil {
-			t.Fatalf("snapshot: %v", err)
-		}
-		return s
-	}
-	before := snapshot()
-	_, err := e.pool.Exec(ctx, `
-		CREATE FUNCTION refuse_successor() RETURNS trigger LANGUAGE plpgsql AS
-			$$ BEGIN RAISE EXCEPTION 'refused'; END $$;
-		CREATE TRIGGER refuse_successor BEFORE UPDATE OF successor_hash ON refresh_tokens
-			FOR EACH ROW EXECUTE FUNCTION refuse_successor()`)
-	if err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-
-	_, err = e.auth.Refresh(ctx, tok.Refresh)
-
-	if err == nil || errors.Is(err, authdomain.ErrSessionNotFound) || !strings.Contains(err.Error(), "refused") {
-		t.Fatalf("err = %v, want the failure", err)
-	}
-	if after := snapshot(); after != before {
-		t.Fatal("the failed recovery left changes behind")
-	}
-	if _, err := e.pool.Exec(ctx, `DROP TRIGGER refuse_successor ON refresh_tokens`); err != nil {
-		t.Fatalf("drop trigger: %v", err)
-	}
-	e.refresh(t, lost.Tokens.Refresh) // the lost token is still usable
-	e.wantRows(t, family, 3, 3)
 }
 
 // prepareReset requests a password reset and returns the step that confirms it.
@@ -527,7 +428,7 @@ func TestRefresh_RenewalRacingRevocationLeavesNoRows(t *testing.T) {
 	revocations := []struct {
 		name string
 		// prepare returns the revocation to race against the renewal of the
-		// live token; used is an earlier one whose successor was used too.
+		// live token; used is the one it replaced.
 		prepare func(t *testing.T, e refreshEnv, used, live string) func() error
 	}{
 		{"reuse", func(_ *testing.T, e refreshEnv, used, _ string) func() error {
@@ -556,8 +457,7 @@ func TestRefresh_RenewalRacingRevocationLeavesNoRows(t *testing.T) {
 			for round := range 40 {
 				first := e.signIn(t)
 				family := e.family(t, first.Refresh)
-				// first's successor has been used, so presenting first again is theft.
-				live := e.refresh(t, e.refresh(t, first.Refresh).Tokens.Refresh).Tokens.Refresh
+				live := e.refresh(t, first.Refresh).Tokens.Refresh
 				e.clock.advance(11 * time.Second)
 				revoke := rv.prepare(t, e, first.Refresh, live)
 

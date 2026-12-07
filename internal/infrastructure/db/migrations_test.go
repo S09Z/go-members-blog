@@ -109,62 +109,6 @@ func TestMigrations_RefreshTokensCapsExistingSessions(t *testing.T) {
 	}
 }
 
-func TestMigrations_RefreshSuccessors(t *testing.T) {
-	pool := newSchema(t)
-	ctx := context.Background()
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
-	if err != nil {
-		t.Fatalf("create provider: %v", err)
-	}
-	if _, err := provider.UpTo(ctx, 4); err != nil {
-		t.Fatalf("migrate to 4: %v", err)
-	}
-	_, err = pool.Exec(ctx, `
-		INSERT INTO members (id, email) VALUES ('00000000-0000-0000-0000-0000000000a1', 'a@example.com');
-		INSERT INTO refresh_tokens (token_hash, family_id, member_id, expires_at, used_at, created_at) VALUES
-			('\x01', '00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000a1',
-				now() + interval '1 day', now(), now())`)
-	if err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-
-	if _, err := provider.UpTo(ctx, 5); err != nil {
-		t.Fatalf("migrate to 5: %v", err)
-	}
-
-	var unrecorded bool
-	err = pool.QueryRow(ctx, `SELECT successor_hash IS NULL AND superseded_at IS NULL FROM refresh_tokens`).
-		Scan(&unrecorded)
-	if err != nil || !unrecorded {
-		t.Fatalf("existing used token has no successor: %v, %v", unrecorded, err)
-	}
-	_, err = pool.Exec(ctx, `UPDATE refresh_tokens SET used_at = NULL, superseded_at = now()`)
-	if err != nil {
-		t.Fatalf("supersede: %v", err)
-	}
-
-	if _, err := provider.DownTo(ctx, 4); err != nil {
-		t.Fatalf("migrate down: %v", err)
-	}
-	// The earlier code must not accept a superseded token as unused.
-	var used bool
-	if err := pool.QueryRow(ctx, `SELECT used_at IS NOT NULL FROM refresh_tokens`).Scan(&used); err != nil || !used {
-		t.Fatalf("superseded token marked used by down: %v, %v", used, err)
-	}
-	var columns int
-	err = pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-		WHERE table_schema = current_schema() AND table_name = 'refresh_tokens'
-			AND column_name IN ('successor_hash', 'superseded_at')`).Scan(&columns)
-	if err != nil || columns != 0 {
-		t.Fatalf("down left %d columns, %v", columns, err)
-	}
-	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("migrate up again: %v", err)
-	}
-}
-
 // A sign-in made before the 30-day limit ends 30 days after it began.
 func TestMigrations_RefreshTokensCappedAt30DaysFromSignIn(t *testing.T) {
 	pool := newSchema(t)

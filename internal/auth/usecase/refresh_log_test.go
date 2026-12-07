@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
 )
@@ -65,62 +66,43 @@ func wantNoSecrets(t *testing.T, logged string, tokens ...Tokens) {
 	}
 }
 
-func TestRefresh_LogsRevocationForReuse(t *testing.T) {
-	tests := []struct {
-		name string
-		// reused returns the token whose presentation is reuse.
-		reused func(t *testing.T, e *env, held Tokens, lost Renewal) string
-	}{
-		{"used token whose successor was used", func(t *testing.T, e *env, held Tokens, lost Renewal) string {
-			e.mustRefresh(t, lost.Tokens.Refresh)
-			return held.Refresh
-		}},
-		{"superseded token", func(t *testing.T, e *env, held Tokens, lost Renewal) string {
-			e.mustRefresh(t, held.Refresh)
-			return lost.Tokens.Refresh
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e, held, lost := lostResponse(t)
-			row := e.refreshRow(t, held.Refresh)
-			raw := tt.reused(t, e, held, lost)
-			logged := e.captureLog()
-
-			e.wantNoRefresh(t, raw)
-
-			wantOneRecord(t, logged.String(), "WARN", row)
-			wantNoSecrets(t, logged.String(), held, lost.Tokens)
-		})
-	}
+// reusedToken signs in, rotates once and moves past the grace period, so that
+// presenting the first token again is reuse.
+func reusedToken(t *testing.T) (*env, Tokens, Renewal) {
+	t.Helper()
+	e, held := signedIn(t)
+	next := e.mustRefresh(t, held.Refresh)
+	e.clock.t = e.clock.t.Add(ReuseGrace + time.Second)
+	return e, held, next
 }
 
-func TestRefresh_LogsRecovery(t *testing.T) {
-	e, held, lost := lostResponse(t)
+func TestRefresh_LogsRevocationForReuse(t *testing.T) {
+	e, held, next := reusedToken(t)
+	row := e.refreshRow(t, held.Refresh)
 	logged := e.captureLog()
 
-	r := e.mustRefresh(t, held.Refresh)
+	e.wantNoRefresh(t, held.Refresh)
 
-	wantOneRecord(t, logged.String(), "INFO", e.refreshRow(t, held.Refresh))
-	wantNoSecrets(t, logged.String(), held, lost.Tokens, r.Tokens)
+	wantOneRecord(t, logged.String(), "WARN", row)
+	wantNoSecrets(t, logged.String(), held, next.Tokens)
 }
 
 func TestRefresh_LogsNothingOtherwise(t *testing.T) {
 	tests := []struct {
 		name    string
-		present func(t *testing.T, e *env, held Tokens, lost Renewal) string
+		present func(t *testing.T, e *env, held Tokens) string
 	}{
-		{"rotation", func(_ *testing.T, _ *env, _ Tokens, lost Renewal) string { return lost.Tokens.Refresh }},
-		{"within the grace period", func(t *testing.T, e *env, held Tokens, _ Renewal) string {
+		{"rotation", func(_ *testing.T, _ *env, held Tokens) string { return held.Refresh }},
+		{"within the grace period", func(t *testing.T, e *env, held Tokens) string {
 			e.mustRefresh(t, held.Refresh)
 			return held.Refresh
 		}},
-		{"unknown token", func(*testing.T, *env, Tokens, Renewal) string { return "unknown" }},
+		{"unknown token", func(*testing.T, *env, Tokens) string { return "unknown" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, held, lost := lostResponse(t)
-			raw := tt.present(t, e, held, lost)
+			e, held := signedIn(t)
+			raw := tt.present(t, e, held)
 			logged := e.captureLog()
 
 			_, _ = e.svc.Refresh(context.Background(), raw)
@@ -134,33 +116,15 @@ func TestRefresh_LogsNothingOtherwise(t *testing.T) {
 
 // Nothing is claimed to have happened when the transaction did not commit.
 func TestRefresh_LogsNothingWhenTheTransactionFails(t *testing.T) {
-	tests := []struct {
-		name     string
-		reuse    bool // the successor was used, so the old token is revoked
-		sabotage func(*env)
-	}{
-		{"revocation fails", true, func(e *env) { e.refresh.deleteErr = errBoom }},
-		{"revocation does not commit", true, func(e *env) { e.tx.commitErr = errBoom }},
-		{"recovery fails", false, func(e *env) { e.refresh.successorErr = errBoom }},
-		{"recovery does not commit", false, func(e *env) { e.tx.commitErr = errBoom }},
+	e, held, _ := reusedToken(t)
+	e.tx.commitErr = errBoom
+	logged := e.captureLog()
+
+	if _, err := e.svc.Refresh(context.Background(), held.Refresh); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want the failure", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e, held, lost := lostResponse(t)
-			if tt.reuse {
-				e.mustRefresh(t, lost.Tokens.Refresh)
-				e.clock.t = e.clock.t.Add(beyondGrace)
-			}
-			tt.sabotage(e)
-			logged := e.captureLog()
 
-			if _, err := e.svc.Refresh(context.Background(), held.Refresh); !errors.Is(err, errBoom) {
-				t.Fatalf("err = %v, want the failure", err)
-			}
-
-			if logged.Len() != 0 {
-				t.Fatalf("logged %q, want nothing", logged)
-			}
-		})
+	if logged.Len() != 0 {
+		t.Fatalf("logged %q, want nothing", logged)
 	}
 }

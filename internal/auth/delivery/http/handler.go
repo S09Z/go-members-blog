@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -45,11 +46,13 @@ type Deps struct {
 // Handler serves the sign-up, verify, sign-in, sign-out and reset pages.
 type Handler struct {
 	Deps
-	floor time.Duration
+	floor, resetFloor time.Duration
 }
 
 // New returns a Handler.
-func New(d Deps) *Handler { return &Handler{Deps: d, floor: MinResponseTime} }
+func New(d Deps) *Handler {
+	return &Handler{Deps: d, floor: MinResponseTime, resetFloor: ResetResponseTime}
+}
 
 // Register mounts the auth routes. Every POST is wrapped as
 // LimitFormBody → RateLimit → handler, so an oversize body or an exhausted
@@ -190,12 +193,24 @@ func (h *Handler) resetRequest(w http.ResponseWriter, r *http.Request) {
 		h.render(w, r, http.StatusUnprocessableEntity, authviews.ResetRequest(f, delivery.ViewerFrom(r.Context())))
 		return
 	}
-	if err := h.Service.RequestReset(r.Context(), email); err != nil {
-		// Only known addresses reach the mailer, so surfacing this error
-		// would reveal which addresses exist. Log it and answer as usual.
-		h.Logger.ErrorContext(r.Context(), "request password reset", "error", err)
+	// The per-account limit is checked here, not in the middleware: an
+	// exhausted one sends nothing but gets the usual answer, never a 429.
+	rule := delivery.ResetEmailRule(h.TrustProxy)
+	allowed, err := h.Limiter.Allow(r.Context(), rule.Name+":"+rule.KeyFunc(r), rule.Limit, rule.Window)
+	if err != nil { // fail closed, like middleware.RateLimit
+		h.Logger.ErrorContext(r.Context(), "rate limit", "rule", rule.Name, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
 	}
-	pad(r.Context(), h.Clock, start, h.floor)
+	if allowed {
+		if err := h.Service.RequestReset(r.Context(), email); err != nil {
+			// Only known addresses reach the mailer, so surfacing this error
+			// would reveal which addresses exist. Log it and answer as usual.
+			// Only the type: a mail server's reply can quote the address.
+			h.Logger.ErrorContext(r.Context(), "request password reset", "error_type", fmt.Sprintf("%T", err))
+		}
+	}
+	pad(r.Context(), h.Clock, start, h.resetFloor)
 	h.render(w, r, http.StatusOK, authviews.Message("Check your email",
 		"If that address belongs to an account, we sent a link to reset the password. It works once and expires in 30 minutes.",
 		"", "", delivery.ViewerFrom(r.Context())))

@@ -55,7 +55,7 @@ func (q *Queries) DeleteRefreshTokensForMember(ctx context.Context, memberID pgt
 }
 
 const getRefreshTokenByHash = `-- name: GetRefreshTokenByHash :one
-SELECT token_hash, family_id, member_id, expires_at, used_at, created_at, successor_hash, superseded_at FROM refresh_tokens WHERE token_hash = $1
+SELECT token_hash, family_id, member_id, expires_at, used_at, created_at FROM refresh_tokens WHERE token_hash = $1
 `
 
 func (q *Queries) GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (RefreshToken, error) {
@@ -68,8 +68,6 @@ func (q *Queries) GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (
 		&i.ExpiresAt,
 		&i.UsedAt,
 		&i.CreatedAt,
-		&i.SuccessorHash,
-		&i.SupersededAt,
 	)
 	return i, err
 }
@@ -88,7 +86,7 @@ func (q *Queries) LockMember(ctx context.Context, id pgtype.UUID) error {
 const markRefreshTokenUsed = `-- name: MarkRefreshTokenUsed :one
 UPDATE refresh_tokens SET used_at = $1
 WHERE token_hash = $2 AND used_at IS NULL AND expires_at > $3
-RETURNING token_hash, family_id, member_id, expires_at, used_at, created_at, successor_hash, superseded_at
+RETURNING token_hash, family_id, member_id, expires_at, used_at, created_at
 `
 
 type MarkRefreshTokenUsedParams struct {
@@ -107,64 +105,6 @@ func (q *Queries) MarkRefreshTokenUsed(ctx context.Context, arg MarkRefreshToken
 		&i.ExpiresAt,
 		&i.UsedAt,
 		&i.CreatedAt,
-		&i.SuccessorHash,
-		&i.SupersededAt,
-	)
-	return i, err
-}
-
-const setRefreshTokenSuccessor = `-- name: SetRefreshTokenSuccessor :one
-UPDATE refresh_tokens SET successor_hash = $1, used_at = $2
-WHERE token_hash = $3 AND used_at IS NOT NULL AND superseded_at IS NULL
-RETURNING token_hash, family_id, member_id, expires_at, used_at, created_at, successor_hash, superseded_at
-`
-
-type SetRefreshTokenSuccessorParams struct {
-	SuccessorHash []byte
-	UsedAt        pgtype.Timestamptz
-	TokenHash     []byte
-}
-
-// used_at moves to the latest rotation of the token.
-func (q *Queries) SetRefreshTokenSuccessor(ctx context.Context, arg SetRefreshTokenSuccessorParams) (RefreshToken, error) {
-	row := q.db.QueryRow(ctx, setRefreshTokenSuccessor, arg.SuccessorHash, arg.UsedAt, arg.TokenHash)
-	var i RefreshToken
-	err := row.Scan(
-		&i.TokenHash,
-		&i.FamilyID,
-		&i.MemberID,
-		&i.ExpiresAt,
-		&i.UsedAt,
-		&i.CreatedAt,
-		&i.SuccessorHash,
-		&i.SupersededAt,
-	)
-	return i, err
-}
-
-const supersedeRefreshToken = `-- name: SupersedeRefreshToken :one
-UPDATE refresh_tokens SET superseded_at = $1
-WHERE token_hash = $2 AND used_at IS NULL AND superseded_at IS NULL
-RETURNING token_hash, family_id, member_id, expires_at, used_at, created_at, successor_hash, superseded_at
-`
-
-type SupersedeRefreshTokenParams struct {
-	SupersededAt pgtype.Timestamptz
-	TokenHash    []byte
-}
-
-func (q *Queries) SupersedeRefreshToken(ctx context.Context, arg SupersedeRefreshTokenParams) (RefreshToken, error) {
-	row := q.db.QueryRow(ctx, supersedeRefreshToken, arg.SupersededAt, arg.TokenHash)
-	var i RefreshToken
-	err := row.Scan(
-		&i.TokenHash,
-		&i.FamilyID,
-		&i.MemberID,
-		&i.ExpiresAt,
-		&i.UsedAt,
-		&i.CreatedAt,
-		&i.SuccessorHash,
-		&i.SupersededAt,
 	)
 	return i, err
 }
