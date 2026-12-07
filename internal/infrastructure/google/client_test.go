@@ -203,7 +203,7 @@ func validParts() idTokenParts {
 		claims: map[string]any{
 			"iss": "https://accounts.google.com", "aud": "client-id", "sub": "110169484474386276334",
 			"exp": testNow.Add(time.Hour).Unix(), "nonce": nonceFor(testVerifier),
-			"email": "reader@example.com", "email_verified": true,
+			"email": "reader@example.com", "email_verified": true, "hd": "example.com",
 		},
 		key: testKey(),
 	}
@@ -551,5 +551,46 @@ func TestProfile_FetchesJWKSEverySignIn(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("JWKS requests = %d, want 2", calls)
+	}
+}
+
+// Google is authoritative for an address only if it is a Gmail one or belongs to
+// a Workspace domain (hd); another verified address may since have changed hands.
+func TestProfile_EmailOnlyWhenGoogleIsAuthoritative(t *testing.T) {
+	tests := []struct {
+		name, email string
+		hd          any // nil leaves the claim out
+		trusted     bool
+	}{
+		{"gmail", "reader@gmail.com", nil, true},
+		{"gmail in capitals", "Reader@GMail.COM", nil, true},
+		{"workspace", "reader@example.com", "example.com", true},
+		{"other domain", "reader@example.com", nil, false},
+		{"empty hd", "reader@example.com", "", false},
+		{"hd of the wrong type", "reader@example.com", true, false},
+		{"gmail lookalike", "reader@gmail.com.example.com", nil, false},
+		{"gmail suffix without the at sign", "reader@notgmail.com", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := validParts()
+			p.claims["email"] = tt.email
+			delete(p.claims, "hd")
+			if tt.hd != nil {
+				p.claims["hd"] = tt.hd
+			}
+
+			got, err := certsClient(t, p.key).Profile(context.Background(), sign(t, p), testVerifier)
+			if err != nil {
+				t.Fatalf("Profile: %v", err)
+			}
+			want := usecase.ProviderProfile{Provider: "google", ProviderUserID: "110169484474386276334"}
+			if tt.trusted {
+				want.Email, want.EmailVerified = tt.email, true
+			}
+			if got != want {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
 	}
 }
