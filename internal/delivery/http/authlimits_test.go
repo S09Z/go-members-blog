@@ -25,11 +25,17 @@ func TestRules_Values(t *testing.T) {
 		win   time.Duration
 	}{
 		{func(b bool) (string, int, time.Duration) { r := SignInIPRule(b); return r.Name, r.Limit, r.Window }, "signin-ip", 10, 15 * time.Minute},
-		{func(b bool) (string, int, time.Duration) { r := SignInEmailRule(b); return r.Name, r.Limit, r.Window }, "signin-email", 10, 15 * time.Minute},
+		{func(b bool) (string, int, time.Duration) { r := SignInEmailRule(b); return r.Name, r.Limit, r.Window }, "signin-email", 100, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := SignUpRule(b); return r.Name, r.Limit, r.Window }, "signup-ip", 5, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := ResetRequestRule(b); return r.Name, r.Limit, r.Window }, "reset-ip", 5, time.Hour},
+		{func(b bool) (string, int, time.Duration) { r := ResetEmailRule(b); return r.Name, r.Limit, r.Window }, "reset-email", 3, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := ResetConfirmRule(b); return r.Name, r.Limit, r.Window }, "reset-confirm-ip", 10, time.Hour},
+		{func(b bool) (string, int, time.Duration) { r := VerifyConfirmRule(b); return r.Name, r.Limit, r.Window }, "verify-confirm-ip", 10, time.Hour},
 		{func(b bool) (string, int, time.Duration) { r := VerifyResendRule(b); return r.Name, r.Limit, r.Window }, "resend-ip", 3, time.Hour},
+		{func(b bool) (string, int, time.Duration) {
+			r := GitHubCallbackRule(b)
+			return r.Name, r.Limit, r.Window
+		}, "oauth-callback-ip", 10, 15 * time.Minute},
 	}
 	for _, tt := range tests {
 		n, l, w := tt.rule(false)
@@ -46,6 +52,15 @@ func TestSignInEmailRule_KeyIsNormalized(t *testing.T) {
 	}
 	if strings.Contains(k(form("a@example.com")), "example") {
 		t.Fatal("key contains the raw email")
+	}
+}
+
+func TestResetEmailRule_KeyedLikeSignInEmail(t *testing.T) {
+	reset, signIn := ResetEmailRule(false).KeyFunc, SignInEmailRule(false).KeyFunc
+	for _, email := range []string{"A@Example.com", "  a@example.com ", "not-an-email"} {
+		if a, b := reset(form(email)), signIn(form(email)); a != b {
+			t.Errorf("%q: keys differ: %q vs %q", email, a, b)
+		}
 	}
 }
 

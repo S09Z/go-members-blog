@@ -71,13 +71,14 @@ func (q *Queries) CreateMember(ctx context.Context, arg CreateMemberParams) (Mem
 }
 
 const createSession = `-- name: CreateSession :exec
-INSERT INTO sessions (token_hash, member_id, expires_at, created_at)
-VALUES ($1, $2, $3, $4)
+INSERT INTO sessions (token_hash, member_id, family_id, expires_at, created_at)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type CreateSessionParams struct {
 	TokenHash []byte
 	MemberID  pgtype.UUID
+	FamilyID  pgtype.UUID
 	ExpiresAt time.Time
 	CreatedAt time.Time
 }
@@ -86,6 +87,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 	_, err := q.db.Exec(ctx, createSession,
 		arg.TokenHash,
 		arg.MemberID,
+		arg.FamilyID,
 		arg.ExpiresAt,
 		arg.CreatedAt,
 	)
@@ -112,6 +114,21 @@ DELETE FROM sessions WHERE token_hash = $1
 
 func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	_, err := q.db.Exec(ctx, deleteSession, tokenHash)
+	return err
+}
+
+const deleteSessionFamily = `-- name: DeleteSessionFamily :exec
+DELETE FROM sessions WHERE member_id = $1 AND family_id = $2
+`
+
+type DeleteSessionFamilyParams struct {
+	MemberID pgtype.UUID
+	FamilyID pgtype.UUID
+}
+
+// member_id is there for its index.
+func (q *Queries) DeleteSessionFamily(ctx context.Context, arg DeleteSessionFamilyParams) error {
+	_, err := q.db.Exec(ctx, deleteSessionFamily, arg.MemberID, arg.FamilyID)
 	return err
 }
 
@@ -190,7 +207,7 @@ func (q *Queries) GetMemberByID(ctx context.Context, id pgtype.UUID) (Member, er
 }
 
 const getSessionByHash = `-- name: GetSessionByHash :one
-SELECT token_hash, member_id, expires_at, created_at FROM sessions WHERE token_hash = $1 AND expires_at > $2
+SELECT token_hash, member_id, expires_at, created_at, family_id FROM sessions WHERE token_hash = $1 AND expires_at > $2
 `
 
 type GetSessionByHashParams struct {
@@ -206,6 +223,7 @@ func (q *Queries) GetSessionByHash(ctx context.Context, arg GetSessionByHashPara
 		&i.MemberID,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.FamilyID,
 	)
 	return i, err
 }
@@ -240,20 +258,6 @@ type SetEmailVerifiedParams struct {
 
 func (q *Queries) SetEmailVerified(ctx context.Context, arg SetEmailVerifiedParams) error {
 	_, err := q.db.Exec(ctx, setEmailVerified, arg.VerifiedAt, arg.ID)
-	return err
-}
-
-const touchSession = `-- name: TouchSession :exec
-UPDATE sessions SET expires_at = $1 WHERE token_hash = $2
-`
-
-type TouchSessionParams struct {
-	ExpiresAt time.Time
-	TokenHash []byte
-}
-
-func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
-	_, err := q.db.Exec(ctx, touchSession, arg.ExpiresAt, arg.TokenHash)
 	return err
 }
 

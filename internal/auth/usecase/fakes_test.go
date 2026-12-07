@@ -18,11 +18,21 @@ type txKey struct{}
 
 // fakeTx runs fn and marks the context so fakes can record whether a write
 // happened inside the transaction.
-type fakeTx struct{ calls int }
+type fakeTx struct {
+	calls, rollbacks int
+	commitErr        error // returned after fn succeeds, as a failed commit
+}
 
 func (f *fakeTx) WithinTx(ctx context.Context, fn func(context.Context) error) error {
 	f.calls++
-	return fn(context.WithValue(ctx, txKey{}, true))
+	err := fn(context.WithValue(ctx, txKey{}, true))
+	if err == nil {
+		err = f.commitErr
+	}
+	if err != nil {
+		f.rollbacks++ // a real transaction would discard every write
+	}
+	return err
 }
 
 func inTx(ctx context.Context) bool { v, _ := ctx.Value(txKey{}).(bool); return v }
@@ -32,11 +42,19 @@ type fakeClock struct{ t time.Time }
 func (c *fakeClock) Now() time.Time { return c.t }
 
 // fakeHasher is reversible on purpose: "h:"+password. Verify calls are counted.
-type fakeHasher struct{ verifies int }
+type fakeHasher struct {
+	verifies int
+	// onVerify stands for what other requests committed while this one was
+	// checking the password.
+	onVerify func()
+}
 
 func (*fakeHasher) Hash(p string) (string, error) { return "h:" + p, nil }
 func (h *fakeHasher) Verify(p, enc string) (bool, error) {
 	h.verifies++
+	if h.onVerify != nil {
+		h.onVerify()
+	}
 	return enc == "h:"+p, nil
 }
 
@@ -52,9 +70,21 @@ func (b *fakeBreach) IsBreached(_ context.Context, p string) (bool, error) {
 type fakeMailer struct {
 	sent []Message
 	err  error
+	last sendContext
 }
 
-func (m *fakeMailer) Send(_ context.Context, msg Message) error {
+// sendContext is what the context of the latest Send looked like at the time.
+type sendContext struct {
+	err   error
+	inTx  bool
+	until time.Duration // time left to the deadline; zero without one
+}
+
+func (m *fakeMailer) Send(ctx context.Context, msg Message) error {
+	m.last = sendContext{err: ctx.Err(), inTx: inTx(ctx)}
+	if d, ok := ctx.Deadline(); ok {
+		m.last.until = time.Until(d)
+	}
 	if m.err != nil {
 		return m.err
 	}
@@ -79,10 +109,21 @@ func (m *fakeMailer) lastToken(t *testing.T) string {
 type fakeMembers struct {
 	byID map[string]member.Member
 	ops  []string
+	// onLock stands for what other requests committed while this one waited
+	// for the member's lock.
+	onLock  func()
+	byIDErr error
 }
 
 func newFakeMembers() *fakeMembers { return &fakeMembers{byID: map[string]member.Member{}} }
 
+func (f *fakeMembers) Lock(ctx context.Context, _ uuid.UUID) error {
+	f.ops = append(f.ops, opName("Lock", ctx))
+	if f.onLock != nil {
+		f.onLock()
+	}
+	return nil
+}
 func (f *fakeMembers) Create(_ context.Context, m member.Member) error {
 	for _, e := range f.byID {
 		if strings.EqualFold(e.Email, m.Email) {
@@ -100,7 +141,10 @@ func (f *fakeMembers) ByEmail(_ context.Context, email string) (member.Member, e
 	}
 	return member.Member{}, member.ErrMemberNotFound
 }
-func (f *fakeMembers) ByID(_ context.Context, id uuid.UUID) (member.Member, error) {
+func (f *fakeMembers) ByID(ctx context.Context, id uuid.UUID) (member.Member, error) {
+	if err := errors.Join(ctx.Err(), f.byIDErr); err != nil {
+		return member.Member{}, err
+	}
 	m, ok := f.byID[id.String()]
 	if !ok {
 		return member.Member{}, member.ErrMemberNotFound
@@ -129,15 +173,54 @@ func opName(n string, ctx context.Context) string {
 	return n
 }
 
+type fakeOAuthAccounts struct {
+	rows      map[string]uuid.UUID // key: provider + "/" + provider user id
+	ops       []string
+	lookupErr error
+	createErr error
+}
+
+func newFakeOAuthAccounts() *fakeOAuthAccounts {
+	return &fakeOAuthAccounts{rows: map[string]uuid.UUID{}}
+}
+
+func (f *fakeOAuthAccounts) MemberID(ctx context.Context, provider, userID string) (uuid.UUID, error) {
+	f.ops = append(f.ops, opName("MemberID", ctx))
+	if f.lookupErr != nil {
+		return uuid.Nil, f.lookupErr
+	}
+	id, ok := f.rows[provider+"/"+userID]
+	if !ok {
+		return uuid.Nil, authdomain.ErrOAuthAccountNotFound
+	}
+	return id, nil
+}
+
+func (f *fakeOAuthAccounts) Create(ctx context.Context, id uuid.UUID, provider, userID string) error {
+	f.ops = append(f.ops, opName("Create", ctx))
+	if f.createErr != nil {
+		return f.createErr
+	}
+	f.rows[provider+"/"+userID] = id
+	return nil
+}
+
 type fakeSessions struct {
-	rows map[string]authdomain.Session // key: string(hash)
-	ops  []string
+	rows      map[string]authdomain.Session // key: string(hash)
+	ops       []string
+	createErr error
 }
 
 func newFakeSessions() *fakeSessions { return &fakeSessions{rows: map[string]authdomain.Session{}} }
 
-func (f *fakeSessions) Create(_ context.Context, h []byte, id uuid.UUID, created, expires time.Time) error {
-	f.rows[string(h)] = authdomain.Session{TokenHash: h, MemberID: id.String(), CreatedAt: created, ExpiresAt: expires}
+func (f *fakeSessions) Create(ctx context.Context, h []byte, id, family uuid.UUID, created, expires time.Time) error {
+	f.ops = append(f.ops, opName("Create", ctx))
+	if f.createErr != nil {
+		return f.createErr
+	}
+	f.rows[string(h)] = authdomain.Session{
+		TokenHash: h, MemberID: id.String(), FamilyID: family.String(), CreatedAt: created, ExpiresAt: expires,
+	}
 	return nil
 }
 func (f *fakeSessions) ByHash(_ context.Context, h []byte, now time.Time) (authdomain.Session, error) {
@@ -147,10 +230,13 @@ func (f *fakeSessions) ByHash(_ context.Context, h []byte, now time.Time) (authd
 	}
 	return s, nil
 }
-func (f *fakeSessions) Extend(_ context.Context, h []byte, exp time.Time) error {
-	s := f.rows[string(h)]
-	s.ExpiresAt = exp
-	f.rows[string(h)] = s
+func (f *fakeSessions) DeleteFamily(ctx context.Context, id, family uuid.UUID) error {
+	for k, s := range f.rows {
+		if s.MemberID == id.String() && s.FamilyID == family.String() {
+			delete(f.rows, k)
+		}
+	}
+	f.ops = append(f.ops, opName("DeleteFamily", ctx))
 	return nil
 }
 func (f *fakeSessions) Delete(_ context.Context, h []byte) error {
@@ -167,12 +253,68 @@ func (f *fakeSessions) DeleteAllForMember(ctx context.Context, id uuid.UUID) err
 	return nil
 }
 
-type fakeTokens struct {
-	rows []*authdomain.EmailToken
-	ops  []string
+type fakeRefresh struct {
+	rows      map[string]authdomain.RefreshToken // key: string(hash)
+	ops       []string
+	createErr error
 }
 
-func (f *fakeTokens) Create(_ context.Context, t authdomain.EmailToken) error {
+func newFakeRefresh() *fakeRefresh { return &fakeRefresh{rows: map[string]authdomain.RefreshToken{}} }
+
+func (f *fakeRefresh) Create(ctx context.Context, t authdomain.RefreshToken) error {
+	f.ops = append(f.ops, opName("Create", ctx))
+	if f.createErr != nil {
+		return f.createErr
+	}
+	f.rows[string(t.TokenHash)] = t
+	return nil
+}
+func (f *fakeRefresh) ByHash(_ context.Context, h []byte) (authdomain.RefreshToken, error) {
+	t, ok := f.rows[string(h)]
+	if !ok {
+		return authdomain.RefreshToken{}, authdomain.ErrSessionNotFound
+	}
+	return t, nil
+}
+
+// MarkUsed mirrors the real repository: only an unused, unexpired token.
+func (f *fakeRefresh) MarkUsed(ctx context.Context, h []byte, at time.Time) error {
+	t, ok := f.rows[string(h)]
+	if !ok || t.UsedAt != nil || !t.ExpiresAt.After(at) {
+		return authdomain.ErrSessionNotFound
+	}
+	t.UsedAt = &at
+	f.rows[string(h)] = t
+	f.ops = append(f.ops, opName("MarkUsed", ctx))
+	return nil
+}
+func (f *fakeRefresh) DeleteFamily(ctx context.Context, family uuid.UUID) error {
+	for k, t := range f.rows {
+		if t.FamilyID == family.String() {
+			delete(f.rows, k)
+		}
+	}
+	f.ops = append(f.ops, opName("DeleteFamily", ctx))
+	return nil
+}
+func (f *fakeRefresh) DeleteAllForMember(ctx context.Context, id uuid.UUID) error {
+	for k, t := range f.rows {
+		if t.MemberID == id.String() {
+			delete(f.rows, k)
+		}
+	}
+	f.ops = append(f.ops, opName("DeleteAllForMember", ctx))
+	return nil
+}
+
+type fakeTokens struct {
+	rows []*authdomain.EmailToken
+	ops  []string // uses
+	made []string // creations and deletions
+}
+
+func (f *fakeTokens) Create(ctx context.Context, t authdomain.EmailToken) error {
+	f.made = append(f.made, opName("Create", ctx))
 	f.rows = append(f.rows, &t)
 	return nil
 }
@@ -197,7 +339,8 @@ func (f *fakeTokens) MarkUsed(ctx context.Context, h []byte, at time.Time) error
 	}
 	return authdomain.ErrTokenUsed
 }
-func (f *fakeTokens) DeleteForMember(_ context.Context, id uuid.UUID, p authdomain.Purpose) error {
+func (f *fakeTokens) DeleteForMember(ctx context.Context, id uuid.UUID, p authdomain.Purpose) error {
+	f.made = append(f.made, opName("DeleteForMember", ctx))
 	kept := f.rows[:0]
 	for _, r := range f.rows {
 		if r.MemberID != id.String() || r.Purpose != p {
@@ -213,6 +356,7 @@ type env struct {
 	svc      *Service
 	members  *fakeMembers
 	sessions *fakeSessions
+	refresh  *fakeRefresh
 	tokens   *fakeTokens
 	hasher   *fakeHasher
 	breach   *fakeBreach
@@ -224,12 +368,12 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := &env{
-		members: newFakeMembers(), sessions: newFakeSessions(), tokens: &fakeTokens{},
+		members: newFakeMembers(), sessions: newFakeSessions(), refresh: newFakeRefresh(), tokens: &fakeTokens{},
 		hasher: &fakeHasher{}, breach: &fakeBreach{breached: map[string]bool{}},
 		mailer: &fakeMailer{}, clock: &fakeClock{t: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)},
 		tx: &fakeTx{},
 	}
-	svc, err := NewService(e.members, e.sessions, e.tokens, e.hasher, e.breach, e.mailer, e.clock, e.tx, "https://blog.test/")
+	svc, err := NewService(e.members, e.sessions, e.refresh, e.tokens, e.hasher, e.breach, e.mailer, e.clock, e.tx, "https://blog.test/")
 	if err != nil {
 		t.Fatal(err)
 	}

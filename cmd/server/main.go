@@ -27,6 +27,8 @@ import (
 	"github.com/s09z/go-members-blog/internal/infrastructure/clock"
 	"github.com/s09z/go-members-blog/internal/infrastructure/config"
 	"github.com/s09z/go-members-blog/internal/infrastructure/db"
+	"github.com/s09z/go-members-blog/internal/infrastructure/github"
+	"github.com/s09z/go-members-blog/internal/infrastructure/google"
 	"github.com/s09z/go-members-blog/internal/infrastructure/hasher"
 	"github.com/s09z/go-members-blog/internal/infrastructure/hibp"
 	"github.com/s09z/go-members-blog/internal/infrastructure/mail"
@@ -100,6 +102,13 @@ func run(ctx context.Context, stdout io.Writer) error {
 	}
 }
 
+// oauthClient is what a sign-in provider's adapter offers: the handler starts
+// an attempt with it, and the use case finishes one.
+type oauthClient interface {
+	authhttp.ProviderStarter
+	authusecase.OAuthProvider
+}
+
 // newHandler wires every feature into one http.Handler. Later plans add their
 // repositories, use cases and modules here.
 func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handler, error) {
@@ -109,12 +118,7 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	}
 	postService := postusecase.NewService(posts)
 
-	errs := httperr.New(logger,
-		httperr.Mapping{Err: postdomain.ErrNotFound, Status: http.StatusNotFound},
-		httperr.Mapping{Err: authdomain.ErrTokenInvalid, Status: http.StatusBadRequest},
-		httperr.Mapping{Err: authdomain.ErrTokenUsed, Status: http.StatusBadRequest},
-		httperr.Mapping{Err: authdomain.ErrTokenExpired, Status: http.StatusBadRequest},
-	)
+	errs := httperr.New(logger, errorMappings()...)
 
 	var mailer authusecase.Mailer
 	switch cfg.MailDriver {
@@ -125,15 +129,20 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 	}
 	tx := db.NewTxManager(pool)
 	clk := clock.System{}
+	members := memberpg.NewMemberRepo(tx)
 	authService, err := authusecase.NewService(
-		memberpg.NewMemberRepo(tx), authpg.NewSessionRepo(tx), authpg.NewTokenRepo(tx),
+		members, authpg.NewSessionRepo(tx), authpg.NewRefreshRepo(tx), authpg.NewTokenRepo(tx),
 		hasher.Argon2id{}, hibp.New(hibp.DefaultBaseURL), mailer, clk, tx, cfg.BaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("build auth service: %w", err)
 	}
+	// Provider sign-in is off on Preview: preview URLs change per PR and a
+	// callback URL must be registered exactly.
+	providerSignIn := cfg.Env != "preview"
 	authHandler := authhttp.New(authhttp.Deps{
 		Service: authService, Errors: errs, Logger: logger,
 		Limiter: ratelimit.NewPostgres(tx, clk), Clock: clk, TrustProxy: cfg.TrustProxyHeaders,
+		ProviderSignIn: providerSignIn,
 	})
 
 	accountHandler := memberhttp.New(memberhttp.Deps{
@@ -152,11 +161,54 @@ func newHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (htt
 		_, _ = io.WriteString(w, "ok")
 	}
 
+	modules := []delivery.Module{posthttp.New(postService, errs), authHandler, accountHandler}
+	if providerSignIn { // unmounted routes answer 404
+		accounts := authpg.NewOAuthAccountRepo(tx)
+		signIn := func(name string, client oauthClient) delivery.Module {
+			service := authusecase.NewOAuthService(client, members, accounts, tx, clk, authService)
+			return authhttp.NewProviderHandler(name, authhttp.ProviderDeps{
+				Provider: client, Service: service, Previous: authService, Errors: errs,
+				Limiter: ratelimit.NewPostgres(tx, clk), TrustProxy: cfg.TrustProxyHeaders,
+			})
+		}
+		modules = append(modules,
+			signIn(authusecase.ProviderGitHub,
+				github.NewClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.BaseURL)),
+			signIn(authusecase.ProviderGoogle,
+				google.NewClient(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.BaseURL, clk)),
+		)
+	}
+
 	return delivery.NewRouter(delivery.RouterDeps{
 		Logger:  logger,
 		Errors:  errs,
-		Modules: []delivery.Module{posthttp.New(postService, errs), authHandler, accountHandler},
+		Modules: modules,
 		Health:  health,
-		Session: middleware.Session(authService, authhttp.CookieName),
+		Session: middleware.Session(authService),
 	}), nil
+}
+
+// errorMappings ties domain errors to the status, and any special text, of the
+// page they produce.
+func errorMappings() []httperr.Mapping {
+	return []httperr.Mapping{
+		{Err: postdomain.ErrNotFound, Status: http.StatusNotFound},
+		{Err: authdomain.ErrTokenInvalid, Status: http.StatusBadRequest},
+		{Err: authdomain.ErrTokenUsed, Status: http.StatusBadRequest},
+		{Err: authdomain.ErrTokenExpired, Status: http.StatusBadRequest},
+		{
+			Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest,
+			Message: "That sign-in attempt could not be completed. Please start again.",
+		},
+		{
+			Err: authdomain.ErrOAuthNoVerifiedEmail, Status: http.StatusForbidden,
+			Message: "Your account with that provider has no verified email. Verify it there, then try again.",
+		},
+		{
+			Err: authdomain.ErrOAuthEmailUnverified, Status: http.StatusForbidden,
+			Message: "An account with this email exists, but its email is not verified. " +
+				"Sign in with its password (reset the password if you did not set it), " +
+				"send a new verification email from your account page and confirm it, then try again.",
+		},
+	}
 }

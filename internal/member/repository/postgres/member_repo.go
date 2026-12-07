@@ -99,6 +99,16 @@ func (r *MemberRepo) SetPasswordHash(ctx context.Context, id uuid.UUID, hash str
 	return nil
 }
 
+// Lock holds the member's row until the surrounding transaction ends, so that
+// transactions locking the same member run one after another. An unknown id
+// locks nothing.
+func (r *MemberRepo) Lock(ctx context.Context, id uuid.UUID) error {
+	if err := r.tx.Q(ctx).LockMember(ctx, pgtype.UUID{Bytes: id, Valid: true}); err != nil {
+		return fmt.Errorf("lock member: %w", err)
+	}
+	return nil
+}
+
 // toMember maps a row to the domain entity. Every member is on the free tier
 // until billing (Plan 4) adds a tier column.
 func toMember(row sqlc.Member) domain.Member {

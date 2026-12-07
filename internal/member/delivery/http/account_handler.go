@@ -4,6 +4,7 @@ package memberhttp
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -78,7 +79,8 @@ func (h *Handler) resend(w http.ResponseWriter, r *http.Request) {
 		err = h.Service.ResendVerification(r.Context(), id)
 	}
 	if err != nil {
-		h.Logger.ErrorContext(r.Context(), "resend verification", "member_id", m.ID, "error", err)
+		// Only the type: a mail server's reply can quote the address.
+		h.Logger.ErrorContext(r.Context(), "resend verification", "member_id", m.ID, "error_type", fmt.Sprintf("%T", err))
 	}
 	http.Redirect(w, r, "/account?resent=1", http.StatusSeeOther)
 }

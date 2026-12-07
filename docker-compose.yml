@@ -32,12 +32,22 @@ services:
       BASE_URL: https://blog.localhost
       DATABASE_URL: postgres://blog:blog@postgres:5432/blog?sslmode=disable
       TRUST_PROXY_HEADERS: "true" # only Caddy can reach the app
+      MAIL_DRIVER: smtp
+      MAIL_FROM: blog@blog.localhost
+      SMTP_ADDR: mailpit:1025
+      # Taken from your shell or the git-ignored .env; the app refuses to start without them.
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     volumes:
       - ./:/app
       - gomod:/go/pkg/mod
     depends_on:
       postgres:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     expose:
       - "8080" # not published to the host: reach it through Caddy
 

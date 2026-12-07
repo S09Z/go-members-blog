@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/s09z/go-members-blog/content"
 	authhttp "github.com/s09z/go-members-blog/internal/auth/delivery/http"
 	authdomain "github.com/s09z/go-members-blog/internal/auth/domain"
@@ -46,8 +48,35 @@ func (notBreached) IsBreached(context.Context, string) (bool, error) { return fa
 // HIBP are fakes.
 func newRouter(t *testing.T, mailer *mail.Fake) http.Handler {
 	t.Helper()
+	return newApp(t, mailer, clock.System{}, hasher.Argon2id{}).router
+}
+
+// app is the wired application, with the parts tests look inside.
+type app struct {
+	router http.Handler
+	auth   *authusecase.Service
+	pool   *pgxpool.Pool
+}
+
+func newApp(t *testing.T, mailer *mail.Fake, clk authusecase.Clock, passwords authusecase.PasswordHasher) app {
+	t.Helper()
+	return newAppWith(t, mailer, clk, passwords, io.Discard)
+}
+
+// wiring is what an extra module of newAppWith is built from.
+type wiring struct {
+	tx   *db.TxManager
+	auth *authusecase.Service
+	errs *httperr.Renderer
+}
+
+// newAppWith is newApp with the log destination chosen and more modules mounted.
+func newAppWith(t *testing.T, mailer *mail.Fake, clk authusecase.Clock, passwords authusecase.PasswordHasher,
+	logs io.Writer, extra ...func(wiring) delivery.Module,
+) app {
+	t.Helper()
 	pool := db.NewTestDB(t)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.NewTextHandler(logs, nil))
 
 	posts, err := embedfs.New(content.Posts)
 	if err != nil {
@@ -58,12 +87,14 @@ func newRouter(t *testing.T, mailer *mail.Fake) http.Handler {
 		httperr.Mapping{Err: authdomain.ErrTokenInvalid, Status: http.StatusBadRequest},
 		httperr.Mapping{Err: authdomain.ErrTokenUsed, Status: http.StatusBadRequest},
 		httperr.Mapping{Err: authdomain.ErrTokenExpired, Status: http.StatusBadRequest},
+		httperr.Mapping{Err: authdomain.ErrOAuthCallback, Status: http.StatusBadRequest},
+		httperr.Mapping{Err: authdomain.ErrOAuthNoVerifiedEmail, Status: http.StatusForbidden},
+		httperr.Mapping{Err: authdomain.ErrOAuthEmailUnverified, Status: http.StatusForbidden},
 	)
 	tx := db.NewTxManager(pool)
-	clk := clock.System{}
 	svc, err := authusecase.NewService(
-		memberpg.NewMemberRepo(tx), authpg.NewSessionRepo(tx), authpg.NewTokenRepo(tx),
-		hasher.Argon2id{}, notBreached{}, mailer, clk, tx, baseURL)
+		memberpg.NewMemberRepo(tx), authpg.NewSessionRepo(tx), authpg.NewRefreshRepo(tx), authpg.NewTokenRepo(tx),
+		passwords, notBreached{}, mailer, clk, tx, baseURL)
 	if err != nil {
 		t.Fatalf("build auth service: %v", err)
 	}
@@ -74,12 +105,17 @@ func newRouter(t *testing.T, mailer *mail.Fake) http.Handler {
 	accountHandler := memberhttp.New(memberhttp.Deps{
 		Service: svc, Errors: errs, Logger: logger, Limiter: ratelimit.NewPostgres(tx, clk),
 	})
-	return delivery.NewRouter(delivery.RouterDeps{
+	modules := []delivery.Module{posthttp.New(postusecase.NewService(posts), errs), authHandler, accountHandler}
+	for _, build := range extra {
+		modules = append(modules, build(wiring{tx: tx, auth: svc, errs: errs}))
+	}
+	router := delivery.NewRouter(delivery.RouterDeps{
 		Logger: logger, Errors: errs,
-		Modules: []delivery.Module{posthttp.New(postusecase.NewService(posts), errs), authHandler, accountHandler},
+		Modules: modules,
 		Health:  func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") },
-		Session: middleware.Session(svc, authhttp.CookieName),
+		Session: middleware.Session(svc),
 	})
+	return app{router: router, auth: svc, pool: pool}
 }
 
 func do(h http.Handler, method, path, cookie string, form url.Values) *httptest.ResponseRecorder {
@@ -92,22 +128,68 @@ func do(h http.Handler, method, path, cookie string, form url.Values) *httptest.
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: authhttp.CookieName, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: cookie})
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
 }
 
-func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) string {
+// setCookie returns the value the response leaves in the named cookie.
+func setCookie(t *testing.T, rec *httptest.ResponseRecorder, name string) string {
 	t.Helper()
+	// A browser applies Set-Cookie headers in order, so the last one wins.
+	var last *http.Cookie
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == authhttp.CookieName && c.MaxAge >= 0 && c.Value != "" {
-			return c.Value
+		if c.Name == name {
+			last = c
 		}
 	}
-	t.Fatal("response set no session cookie")
-	return ""
+	if last == nil || last.MaxAge < 0 || last.Value == "" {
+		t.Fatalf("response leaves no %s cookie", name)
+	}
+	return last.Value
+}
+
+// wantCookiesCleared checks that the response leaves the browser without either
+// sign-in cookie.
+func wantCookiesCleared(t *testing.T, step string, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	last := map[string]*http.Cookie{}
+	for _, c := range rec.Result().Cookies() {
+		last[c.Name] = c
+	}
+	for _, name := range []string{middleware.SessionCookie, middleware.RefreshCookie} {
+		if c := last[name]; c == nil || c.MaxAge >= 0 || c.Value != "" {
+			t.Fatalf("%s: the %s cookie is not cleared", step, name)
+		}
+	}
+}
+
+// withCookies sends a request carrying exactly these cookies; an empty value
+// leaves that cookie out.
+func withCookies(h http.Handler, method, path, session, refresh string) *httptest.ResponseRecorder {
+	var form url.Values
+	if method == http.MethodPost {
+		form = url.Values{}
+	}
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req := httptest.NewRequest(method, path, body)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if session != "" {
+		req.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: session})
+	}
+	if refresh != "" {
+		req.AddCookie(&http.Cookie{Name: middleware.RefreshCookie, Value: refresh})
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
 }
 
 var linkRE = regexp.MustCompile(`https://blog\.test\S+`)
@@ -157,13 +239,22 @@ func TestAuthFlow_SignUpVerifySignInResetSignOut(t *testing.T) {
 		url.Values{"email": {email}, "password": {oldPassword}}), http.StatusOK)
 	verifyLink := lastLink(t, mailer, email, "Verify your email")
 
-	// Verify.
-	wantStatus(t, "verify", do(h, http.MethodGet, verifyLink, "", nil), http.StatusOK)
+	// Opening the link, even twice, does not use it up; confirming does, once.
+	vu, err := url.Parse(verifyLink)
+	if err != nil || vu.Path != "/verify" || vu.Query().Get("token") == "" {
+		t.Fatalf("verification link is not a /verify link with a token: %q", verifyLink)
+	}
+	confirm := url.Values{"token": {vu.Query().Get("token")}}
+	wantStatus(t, "verify page", do(h, http.MethodGet, verifyLink, "", nil), http.StatusOK)
+	wantStatus(t, "verify page again", do(h, http.MethodGet, verifyLink, "", nil), http.StatusOK)
+	wantStatus(t, "confirm email", do(h, http.MethodPost, "/verify", "", confirm), http.StatusOK)
+	wantStatus(t, "reused verify link", do(h, http.MethodPost, "/verify", "", confirm), http.StatusBadRequest)
 
 	// Sign in; the account page is now reachable.
 	rec := do(h, http.MethodPost, "/signin", "", url.Values{"email": {email}, "password": {oldPassword}})
 	wantRedirect(t, "sign in", rec, "/")
-	oldSession := sessionCookie(t, rec)
+	oldSession := setCookie(t, rec, middleware.SessionCookie)
+	oldRefresh := setCookie(t, rec, middleware.RefreshCookie)
 	acct := do(h, http.MethodGet, "/account", oldSession, nil)
 	wantStatus(t, "account while signed in", acct, http.StatusOK)
 	if !strings.Contains(acct.Body.String(), email) {
@@ -183,7 +274,13 @@ func TestAuthFlow_SignUpVerifySignInResetSignOut(t *testing.T) {
 	// Confirm a new password: the old session stops working.
 	wantStatus(t, "confirm reset", do(h, http.MethodPost, "/reset/confirm", "",
 		url.Values{"token": {u.Query().Get("token")}, "password": {newPassword}}), http.StatusOK)
+	if notice := lastLink(t, mailer, email, "Your password was changed"); notice != "/reset" {
+		t.Fatalf("password notice links to %q, want /reset", notice)
+	}
 	wantRedirect(t, "old session after reset", do(h, http.MethodGet, "/account", oldSession, nil), "/signin")
+	rec = withCookies(h, http.MethodGet, "/account", "", oldRefresh)
+	wantRedirect(t, "old refresh token after reset", rec, "/signin")
+	wantCookiesCleared(t, "old refresh token after reset", rec)
 
 	// The reset link is single use.
 	wantStatus(t, "reused reset link", do(h, http.MethodPost, "/reset/confirm", "",
@@ -194,21 +291,15 @@ func TestAuthFlow_SignUpVerifySignInResetSignOut(t *testing.T) {
 		url.Values{"email": {email}, "password": {oldPassword}}), http.StatusUnauthorized)
 	rec = do(h, http.MethodPost, "/signin", "", url.Values{"email": {email}, "password": {newPassword}})
 	wantRedirect(t, "sign in with new password", rec, "/")
-	newSession := sessionCookie(t, rec)
+	newSession := setCookie(t, rec, middleware.SessionCookie)
+	newRefresh := setCookie(t, rec, middleware.RefreshCookie)
 	wantStatus(t, "account with new session", do(h, http.MethodGet, "/account", newSession, nil), http.StatusOK)
 
-	// Sign out: the cookie is cleared and the session is dead server-side.
-	rec = do(h, http.MethodPost, "/signout", newSession, url.Values{})
+	// Sign out: both cookies are cleared and both tokens are dead server-side.
+	rec = withCookies(h, http.MethodPost, "/signout", newSession, newRefresh)
 	wantRedirect(t, "sign out", rec, "/signin")
-	cleared := false
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == authhttp.CookieName && c.MaxAge < 0 {
-			cleared = true
-		}
-	}
-	if !cleared {
-		t.Fatal("sign out did not clear the session cookie")
-	}
+	wantCookiesCleared(t, "sign out", rec)
 	wantRedirect(t, "account after sign out", do(h, http.MethodGet, "/account", newSession, nil), "/signin")
+	wantRedirect(t, "refresh after sign out", withCookies(h, http.MethodGet, "/account", "", newRefresh), "/signin")
 	wantRedirect(t, "account with no cookie", do(h, http.MethodGet, "/account", "", nil), "/signin")
 }

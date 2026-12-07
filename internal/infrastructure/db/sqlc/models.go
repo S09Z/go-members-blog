@@ -29,10 +29,26 @@ type Member struct {
 	CreatedAt        time.Time
 }
 
+type OauthAccount struct {
+	MemberID       pgtype.UUID
+	Provider       string
+	ProviderUserID string
+	CreatedAt      time.Time
+}
+
 type RateLimit struct {
 	Key         string
 	WindowStart time.Time
 	Count       int32
+}
+
+type RefreshToken struct {
+	TokenHash []byte
+	FamilyID  pgtype.UUID
+	MemberID  pgtype.UUID
+	ExpiresAt time.Time
+	UsedAt    pgtype.Timestamptz
+	CreatedAt time.Time
 }
 
 type Session struct {
@@ -40,4 +56,5 @@ type Session struct {
 	MemberID  pgtype.UUID
 	ExpiresAt time.Time
 	CreatedAt time.Time
+	FamilyID  pgtype.UUID
 }

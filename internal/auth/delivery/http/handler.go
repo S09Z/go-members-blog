@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -19,14 +20,11 @@ import (
 	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
 )
 
-// CookieName is the session cookie's name.
-const CookieName = "session"
-
 // Service is what the handlers need from the auth use cases.
 type Service interface {
 	SignUp(ctx context.Context, email, password string) error
-	SignIn(ctx context.Context, email, password string) (string, error)
-	SignOut(ctx context.Context, rawSessionToken string) error
+	SignIn(ctx context.Context, email, password string) (usecase.Tokens, error)
+	SignOut(ctx context.Context, rawSessionToken, rawRefreshToken string) error
 	VerifyEmail(ctx context.Context, rawToken string) error
 	RequestReset(ctx context.Context, email string) error
 	ConfirmReset(ctx context.Context, rawToken, newPassword string) error
@@ -40,16 +38,21 @@ type Deps struct {
 	Limiter    middleware.Limiter
 	Clock      Clock
 	TrustProxy bool
+	// ProviderSignIn shows the provider links on the sign-in and sign-up
+	// pages. Set it only where the provider routes are mounted.
+	ProviderSignIn bool
 }
 
 // Handler serves the sign-up, verify, sign-in, sign-out and reset pages.
 type Handler struct {
 	Deps
-	floor time.Duration
+	floor, resetFloor time.Duration
 }
 
 // New returns a Handler.
-func New(d Deps) *Handler { return &Handler{Deps: d, floor: MinResponseTime} }
+func New(d Deps) *Handler {
+	return &Handler{Deps: d, floor: MinResponseTime, resetFloor: ResetResponseTime}
+}
 
 // Register mounts the auth routes. Every POST is wrapped as
 // LimitFormBody → RateLimit → handler, so an oversize body or an exhausted
@@ -57,7 +60,8 @@ func New(d Deps) *Handler { return &Handler{Deps: d, floor: MinResponseTime} }
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /signup", h.signUpForm)
 	mux.Handle("POST /signup", h.limited(h.signUp, delivery.SignUpRule(h.TrustProxy)))
-	mux.HandleFunc("GET /verify", h.verify)
+	mux.HandleFunc("GET /verify", h.verifyForm)
+	mux.Handle("POST /verify", h.limited(h.verify, delivery.VerifyConfirmRule(h.TrustProxy)))
 	mux.HandleFunc("GET /signin", h.signInForm)
 	mux.Handle("POST /signin", h.limited(h.signIn,
 		delivery.SignInIPRule(h.TrustProxy), delivery.SignInEmailRule(h.TrustProxy)))
@@ -77,19 +81,19 @@ func (h *Handler) limited(fn http.HandlerFunc, rules ...middleware.Rule) http.Ha
 }
 
 func (h *Handler) signUpForm(w http.ResponseWriter, r *http.Request) {
-	h.render(w, r, http.StatusOK, authviews.SignUp(authviews.FormData{}, delivery.ViewerFrom(r.Context())))
+	h.render(w, r, http.StatusOK, authviews.SignUp(authviews.FormData{}, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 }
 
 func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 	start := h.Clock.Now()
 	c := readCredentials(r)
 	if f, ok := c.check(); !ok {
-		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context())))
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 		return
 	}
 	err := h.Service.SignUp(r.Context(), c.email, c.password)
 	if f, ok := signUpProblem(c, err); err != nil && ok {
-		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context())))
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignUp(f, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 		return
 	}
 	if err != nil {
@@ -103,8 +107,14 @@ func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 		"", "", delivery.ViewerFrom(r.Context())))
 }
 
+// verifyForm only shows the confirm button: a GET must not use the token.
+func (h *Handler) verifyForm(w http.ResponseWriter, r *http.Request) {
+	f := authviews.FormData{Token: r.URL.Query().Get("token")}
+	h.render(w, r, http.StatusOK, authviews.VerifyConfirm(f, delivery.ViewerFrom(r.Context())))
+}
+
 func (h *Handler) verify(w http.ResponseWriter, r *http.Request) {
-	if err := h.Service.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
+	if err := h.Service.VerifyEmail(r.Context(), r.PostFormValue("token")); err != nil {
 		h.Errors.Render(w, r, err)
 		return
 	}
@@ -113,39 +123,62 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) signInForm(w http.ResponseWriter, r *http.Request) {
-	h.render(w, r, http.StatusOK, authviews.SignIn(authviews.FormData{}, delivery.ViewerFrom(r.Context())))
+	h.render(w, r, http.StatusOK, authviews.SignIn(authviews.FormData{}, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 }
 
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	c := readCredentials(r)
 	if f, ok := c.check(); !ok {
-		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignIn(f, delivery.ViewerFrom(r.Context())))
+		h.render(w, r, http.StatusUnprocessableEntity, authviews.SignIn(f, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 		return
 	}
-	token, err := h.Service.SignIn(r.Context(), c.email, c.password)
+	tokens, err := h.Service.SignIn(r.Context(), c.email, c.password)
 	if errors.Is(err, authdomain.ErrInvalidCredentials) {
 		// One message for an unknown email and a wrong password.
 		f := authviews.FormData{Email: c.email, FormError: msgBadCredentials}
-		h.render(w, r, http.StatusUnauthorized, authviews.SignIn(f, delivery.ViewerFrom(r.Context())))
+		h.render(w, r, http.StatusUnauthorized, authviews.SignIn(f, delivery.ViewerFrom(r.Context()), h.ProviderSignIn))
 		return
 	}
 	if err != nil {
 		h.Errors.Render(w, r, err)
 		return
 	}
-	http.SetCookie(w, sessionCookie(token, int(usecase.SessionTTL/time.Second)))
+	if err := signOutCookies(r, h.Service); err != nil { // the sign-in this one replaces
+		h.Errors.Render(w, r, err)
+		return
+	}
+	middleware.SetAuthCookies(w, tokens)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+// signOut revokes what the request's cookies name. If the session middleware
+// renewed during this request, those are the older tokens; they lead to the
+// same family, so the new ones are revoked too, and the clearing cookies below
+// follow the middleware's, which makes them the ones the browser keeps.
 func (h *Handler) signOut(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
-		if err := h.Service.SignOut(r.Context(), c.Value); err != nil {
-			h.Errors.Render(w, r, err)
-			return
-		}
+	if err := signOutCookies(r, h.Service); err != nil {
+		h.Errors.Render(w, r, err)
+		return
 	}
-	http.SetCookie(w, sessionCookie("", -1))
+	middleware.ClearAuthCookies(w)
 	http.Redirect(w, r, "/signin", http.StatusSeeOther)
+}
+
+// signOutCookies revokes the sign-in named by the request's cookies. A request
+// with neither cookie revokes nothing.
+func signOutCookies(r *http.Request, s SignOuter) error {
+	// A missing cookie is the same as an empty value.
+	var session, refresh string
+	if c, err := r.Cookie(middleware.SessionCookie); err == nil {
+		session = c.Value
+	}
+	if c, err := r.Cookie(middleware.RefreshCookie); err == nil {
+		refresh = c.Value
+	}
+	if session == "" && refresh == "" {
+		return nil
+	}
+	return s.SignOut(r.Context(), session, refresh)
 }
 
 func (h *Handler) resetForm(w http.ResponseWriter, r *http.Request) {
@@ -160,12 +193,24 @@ func (h *Handler) resetRequest(w http.ResponseWriter, r *http.Request) {
 		h.render(w, r, http.StatusUnprocessableEntity, authviews.ResetRequest(f, delivery.ViewerFrom(r.Context())))
 		return
 	}
-	if err := h.Service.RequestReset(r.Context(), email); err != nil {
-		// Only known addresses reach the mailer, so surfacing this error
-		// would reveal which addresses exist. Log it and answer as usual.
-		h.Logger.ErrorContext(r.Context(), "request password reset", "error", err)
+	// The per-account limit is checked here, not in the middleware: an
+	// exhausted one sends nothing but gets the usual answer, never a 429.
+	rule := delivery.ResetEmailRule(h.TrustProxy)
+	allowed, err := h.Limiter.Allow(r.Context(), rule.Name+":"+rule.KeyFunc(r), rule.Limit, rule.Window)
+	if err != nil { // fail closed, like middleware.RateLimit
+		h.Logger.ErrorContext(r.Context(), "rate limit", "rule", rule.Name, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
 	}
-	pad(r.Context(), h.Clock, start, h.floor)
+	if allowed {
+		if err := h.Service.RequestReset(r.Context(), email); err != nil {
+			// Only known addresses reach the mailer, so surfacing this error
+			// would reveal which addresses exist. Log it and answer as usual.
+			// Only the type: a mail server's reply can quote the address.
+			h.Logger.ErrorContext(r.Context(), "request password reset", "error_type", fmt.Sprintf("%T", err))
+		}
+	}
+	pad(r.Context(), h.Clock, start, h.resetFloor)
 	h.render(w, r, http.StatusOK, authviews.Message("Check your email",
 		"If that address belongs to an account, we sent a link to reset the password. It works once and expires in 30 minutes.",
 		"", "", delivery.ViewerFrom(r.Context())))
@@ -197,15 +242,6 @@ func (h *Handler) resetConfirm(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, http.StatusOK, authviews.Message("Password updated",
 		"Your password was changed and every other session was signed out.", "/signin", "Sign in",
 		delivery.ViewerFrom(r.Context())))
-}
-
-// sessionCookie builds the session cookie; maxAge -1 clears it. Set and clear
-// use the same attributes (and match middleware.Session's clearing cookie).
-func sessionCookie(value string, maxAge int) *http.Cookie {
-	return &http.Cookie{
-		Name: CookieName, Value: value, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
-	}
 }
 
 // render writes the component to a buffer first so a template error becomes a

@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/s09z/go-members-blog/internal/delivery/http/httperr"
 	"github.com/s09z/go-members-blog/internal/delivery/http/middleware"
@@ -27,7 +28,8 @@ type RouterDeps struct {
 
 // NewRouter builds the full handler: RequestID → Logger → SecurityHeaders →
 // Recover → CrossOrigin → Session → mux. Recover sits inside SecurityHeaders so error
-// pages carry the security headers and a valid script nonce.
+// pages carry the security headers and a valid script nonce. Static files and
+// the health check bypass Session.
 func NewRouter(d RouterDeps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /static/{name}", staticHandler(d.Errors))
@@ -39,7 +41,7 @@ func NewRouter(d RouterDeps) http.Handler {
 
 	var h http.Handler = mux
 	if d.Session != nil {
-		h = d.Session(h)
+		h = exceptPublic(d.Session(h), h)
 	}
 	h = middleware.CrossOrigin(h)
 	h = middleware.Recover(d.Logger, d.Errors)(h)
@@ -47,6 +49,20 @@ func NewRouter(d RouterDeps) http.Handler {
 	h = middleware.Logger(d.Logger)(h)
 	h = middleware.RequestID(h)
 	return h
+}
+
+// exceptPublic sends static files and the health check to public, past session:
+// their responses may be cached, so they must never rotate a token or set a
+// cookie. Every other response depends on the cookies, so it must not be stored.
+func exceptPublic(session, public http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/static/") {
+			public.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		session.ServeHTTP(w, r)
+	})
 }
 
 // staticHandler serves embedded assets. URLs carry a content hash (see
