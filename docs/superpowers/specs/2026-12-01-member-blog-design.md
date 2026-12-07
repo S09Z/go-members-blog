@@ -189,7 +189,9 @@ and PKCE; the provider adapters differ only in URLs, scopes and profile fields.
 **Google:** scope `openid email`; authorize at
 `accounts.google.com/o/oauth2/v2/auth`, token at `oauth2.googleapis.com/token`,
 profile from the ID token's `sub`, `email` and `email_verified` claims. Only
-`email_verified = true` may link or create an account. The Google flow also
+`email_verified = true` on an address Google is authoritative for (`@gmail.com`,
+or a Workspace account with the `hd` claim) may link or create an account
+(decided 2026-12-07); an already linked account signs in either way. The Google flow also
 sends a `nonce` and checks it in the ID token.
 
 **GitHub:**
