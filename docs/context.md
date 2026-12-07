@@ -72,11 +72,10 @@ English).
       for the same reason (`PREVIEW_DATABASE_URL`). Needs the owner's secrets
       (see owner to-dos)
 - [ ] Plan 4 — Billing: not yet written
-- [ ] Plan 5 — Newsletter: spec and plan drafted ahead of Plan 4 (draft PR
-      #44; its `secrets` check fails because gitleaks flags the test constant
-      `goodNewsletterSecret`), and the migration task is started (draft PR #45).
-      **This breaks the roadmap rule that a plan is written only after the
-      previous one ships; the owner should confirm or pause it**
+- [ ] Plan 5 — Newsletter: spec, plan and the migration task (tables
+      `newsletter_optins` and `newsletter_sends`, migration 00006) merged to
+      `development` 2026-12-07 (PRs #44, #45, #52). The other tasks are not
+      started. It was written before Plan 4, against the roadmap order
 - [ ] Plans 6–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the

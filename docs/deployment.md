@@ -71,7 +71,6 @@ The server exits at startup when a required one is missing.
 - [ ] Vercel env vars for **Preview**
 - [ ] `vercel link` in a local checkout, to read the two ids (`.vercel/` is git-ignored)
 - [ ] Five GitHub secrets set. `gh secret set NAME` prompts for the value
-- [ ] Before `PREVIEW_DATABASE_URL`: merge #52 into #45. Both `development` and #45 have a migration numbered 00005, and the preview database is shared by all PRs
 - [ ] Protect `main`: require `generate`, `test`, `lint`, `vuln`, `secrets` (it is unprotected today)
 
 ## Checklist D: first deploy
