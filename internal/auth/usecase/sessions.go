@@ -26,7 +26,7 @@ func (s *Service) startSession(ctx context.Context, memberID string) (Tokens, er
 	}
 	var tokens Tokens
 	err = s.tx.WithinTx(ctx, func(ctx context.Context) error {
-		tokens, err = s.issueTokens(ctx, id, uuid.New(), s.clock.Now())
+		tokens, err = s.issueSignIn(ctx, id)
 		return err
 	})
 	if err != nil {
@@ -35,10 +35,17 @@ func (s *Service) startSession(ctx context.Context, memberID string) (Tokens, er
 	return tokens, nil
 }
 
-// issueTokens stores a new session and refresh token in the family. It must run
-// inside a transaction.
-func (s *Service) issueTokens(ctx context.Context, memberID, familyID uuid.UUID, now time.Time) (Tokens, error) {
-	session, err := s.issueSession(ctx, memberID, familyID, now)
+// issueSignIn stores the first session and refresh token of a new family. The
+// sign-in ends RefreshTTL from now. It must run inside a transaction.
+func (s *Service) issueSignIn(ctx context.Context, memberID uuid.UUID) (Tokens, error) {
+	now := s.clock.Now()
+	return s.issueTokens(ctx, memberID, uuid.New(), now, now.Add(RefreshTTL))
+}
+
+// issueTokens stores a new session and refresh token in the family, neither
+// outliving end, the end of the sign-in. It must run inside a transaction.
+func (s *Service) issueTokens(ctx context.Context, memberID, familyID uuid.UUID, now, end time.Time) (Tokens, error) {
+	session, err := s.issueSession(ctx, memberID, familyID, now, end)
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -48,7 +55,7 @@ func (s *Service) issueTokens(ctx context.Context, memberID, familyID uuid.UUID,
 	}
 	err = s.refresh.Create(ctx, authdomain.RefreshToken{
 		TokenHash: hash, FamilyID: familyID.String(), MemberID: memberID.String(),
-		CreatedAt: now, ExpiresAt: now.Add(RefreshTTL),
+		CreatedAt: now, ExpiresAt: end,
 	})
 	if err != nil {
 		return Tokens{}, fmt.Errorf("store refresh token: %w", err)
@@ -57,12 +64,17 @@ func (s *Service) issueTokens(ctx context.Context, memberID, familyID uuid.UUID,
 }
 
 // issueSession stores a new session in the family and returns its raw token.
-func (s *Service) issueSession(ctx context.Context, memberID, familyID uuid.UUID, now time.Time) (string, error) {
+// The session does not outlive end, the end of the sign-in.
+func (s *Service) issueSession(ctx context.Context, memberID, familyID uuid.UUID, now, end time.Time) (string, error) {
 	raw, hash, err := authdomain.NewToken()
 	if err != nil {
 		return "", fmt.Errorf("new session token: %w", err)
 	}
-	if err := s.sessions.Create(ctx, hash, memberID, familyID, now, now.Add(SessionTTL)); err != nil {
+	expires := now.Add(SessionTTL)
+	if end.Before(expires) {
+		expires = end
+	}
+	if err := s.sessions.Create(ctx, hash, memberID, familyID, now, expires); err != nil {
 		return "", fmt.Errorf("store session: %w", err)
 	}
 	return raw, nil
