@@ -35,7 +35,7 @@ English).
 | Newsletter | Members only, opt-in from account page, PDPA consent recorded, sent by a GitHub Actions job |
 | Proxy / deploy | Caddy locally (`https://blog.localhost`); Vercel in production (Go preset), Resend for mail; migrations via GitHub Actions before deploy; GitHub and Google sign-in disabled on Preview |
 | Standards | OWASP Top 10:2025, ASVS 5.0 (L2 auth/session/OAuth, L1 access/input), RFC 9700, NIST 800-63B, PDPA, PCI via Stripe Checkout only |
-| Process | GitHub Flow, CI, Dependabot, Conventional Commits, ADRs |
+| Process | Local work happens on `development`: commit and push when a sub-task is done, then release it through a PR from `development` to `main` (decided 2026-12-07, replaces GitHub Flow). CI, Dependabot, Conventional Commits, ADRs |
 
 ## Status
 
@@ -60,21 +60,22 @@ English).
       run against fake providers and ASVS rows are in
       `docs/security/asvs.md`. Follow-up hardening merged: PR #40 (breach
       check errors), PR #41 (sign-in limits, revocation, `no-store`, `__Host-`
-      cookies). Still open: PR #42 (reset hardening) and PR #43 (refresh
-      hardening), both waiting for human review. Not done yet: not tried against
-      real Google; not deployed; owner decision pending on whether Google
-      linking should trust `email_verified` for any email domain
+      cookies). Merged to `development` 2026-12-07, **not yet in `main`**: PR #42
+      (reset hardening), PR #43 (sign-in capped at 30 days, reuse logged,
+      migration 00005; strict reuse detection kept) and PR #53 (a Google email
+      is trusted only for `@gmail.com` or Workspace accounts). Left before this
+      is ticked: `development` into `main`, try real GitHub and Google sign-in,
+      deploy
 - [ ] Deploy: the Deploy workflow on `main` fails at `goose up (production
       database)`. goose tries a local Unix socket, which means
       `PROD_DATABASE_URL` is empty. `migrate-preview` fails on every open PR
       for the same reason (`PREVIEW_DATABASE_URL`). Needs the owner's secrets
       (see owner to-dos)
 - [ ] Plan 4 — Billing: not yet written
-- [ ] Plan 5 — Newsletter: spec and plan drafted ahead of Plan 4 (draft PR
-      #44; its `secrets` check fails because gitleaks flags the test constant
-      `goodNewsletterSecret`), and the migration task is started (draft PR #45).
-      **This breaks the roadmap rule that a plan is written only after the
-      previous one ships; the owner should confirm or pause it**
+- [ ] Plan 5 — Newsletter: spec, plan and the migration task (tables
+      `newsletter_optins` and `newsletter_sends`, migration 00006) merged to
+      `development` 2026-12-07 (PRs #44, #45, #52). The other tasks are not
+      started. It was written before Plan 4, against the roadmap order
 - [ ] Plans 6–7: not yet written (written one at a time, after the previous ships)
 
 Recommended execution: **Native** for Plan 1; **subagent-driven** for the
@@ -83,9 +84,7 @@ auth and billing plans (2–4).
 ## Open items / owner to-dos
 
 - Repository: `S09Z/go-members-blog` (module `github.com/s09z/go-members-blog`).
-  It was empty when cloned; Plan 1's branch `feat/foundation` still has to be
-  pushed (needs push access). **This container is ephemeral — push before the
-  session ends.**
+  Plan 1's branch `feat/foundation` is pushed and its commits are in `main`.
 - Vercel project (Framework Preset: Go — confirm against Vercel's current Go
   docs, which could not be fetched here), Neon (prod + preview branches),
   Resend account + verified domain, two GitHub OAuth Apps (local, production),

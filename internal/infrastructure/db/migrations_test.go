@@ -108,3 +108,100 @@ func TestMigrations_RefreshTokensCapsExistingSessions(t *testing.T) {
 		t.Fatalf("migrate up again: %v", err)
 	}
 }
+
+// A sign-in made before the 30-day limit ends 30 days after it began.
+func TestMigrations_RefreshTokensCappedAt30DaysFromSignIn(t *testing.T) {
+	pool := newSchema(t)
+	ctx := context.Background()
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	if _, err := provider.UpTo(ctx, 4); err != nil {
+		t.Fatalf("migrate to 4: %v", err)
+	}
+	// Family f1 began 40 days ago and f2 20 days ago; f3 expires early already.
+	_, err = pool.Exec(ctx, `
+		INSERT INTO members (id, email) VALUES ('00000000-0000-0000-0000-0000000000a1', 'a@example.com');
+		INSERT INTO refresh_tokens (token_hash, family_id, member_id, expires_at, used_at, created_at)
+		SELECT v.hash, v.family::uuid, '00000000-0000-0000-0000-0000000000a1', now() + v.expires, NULL, now() - v.age
+		FROM (VALUES
+			('\x01'::bytea, '00000000-0000-0000-0000-0000000000f1', interval '-240 hours', interval '960 hours'),
+			('\x02'::bytea, '00000000-0000-0000-0000-0000000000f1', interval '696 hours', interval '24 hours'),
+			('\x03'::bytea, '00000000-0000-0000-0000-0000000000f2', interval '240 hours', interval '480 hours'),
+			('\x04'::bytea, '00000000-0000-0000-0000-0000000000f2', interval '696 hours', interval '24 hours'),
+			('\x05'::bytea, '00000000-0000-0000-0000-0000000000f3', interval '1 hour', interval '1 hour')
+		) AS v(hash, family, expires, age)`)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	if _, err := provider.UpTo(ctx, 5); err != nil {
+		t.Fatalf("migrate to 5: %v", err)
+	}
+
+	// now() differs between statements, so expiry is compared with created_at of
+	// the family's first token.
+	rows, err := pool.Query(ctx, `
+		SELECT encode(t.token_hash, 'hex'),
+			t.expires_at = (SELECT min(created_at) FROM refresh_tokens f WHERE f.family_id = t.family_id)
+				+ interval '720 hours',
+			t.expires_at = t.created_at + interval '2 hours'
+		FROM refresh_tokens t ORDER BY t.token_hash`)
+	if err != nil {
+		t.Fatalf("select: %v", err)
+	}
+	defer rows.Close()
+	capped := map[string]bool{"01": true, "02": true, "03": true, "04": true, "05": false}
+	seen := 0
+	for rows.Next() {
+		var hash string
+		var atCap, early bool
+		if err := rows.Scan(&hash, &atCap, &early); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		seen++
+		if atCap != capped[hash] {
+			t.Errorf("token %s: at its family's cap = %v, want %v", hash, atCap, capped[hash])
+		}
+		if hash == "05" && !early {
+			t.Error("token 05: an expiry before the cap must be kept")
+		}
+	}
+	if err := rows.Err(); err != nil || seen != len(capped) {
+		t.Fatalf("saw %d tokens, %v", seen, err)
+	}
+}
+
+func TestMigrations_NewsletterTables(t *testing.T) {
+	pool := NewTestDB(t)
+	for _, table := range []string{"newsletter_optins", "newsletter_sends"} {
+		if !tableExists(t, pool, table) {
+			t.Fatalf("table %s does not exist", table)
+		}
+	}
+	ctx := context.Background()
+	id := "00000000-0000-0000-0000-0000000000b1"
+	if _, err := pool.Exec(ctx, `INSERT INTO members (id, email) VALUES ($1, 'news-check@example.com')`, id); err != nil {
+		t.Fatalf("insert member: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO newsletter_optins (member_id, opted_in_at, source) VALUES ($1, now(), 'account')`, id); err != nil {
+		t.Fatalf("insert optin: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO newsletter_sends (post_slug, member_id, claimed_at) VALUES ('p', $1, now())`, id); err != nil {
+		t.Fatalf("insert send: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO newsletter_sends (post_slug, member_id, claimed_at) VALUES ('p', $1, now())`, id); err == nil {
+		t.Error("a second claim for the same post and member succeeded, want primary key violation")
+	}
+	// Deleting the member removes both rows.
+	if _, err := pool.Exec(ctx, `DELETE FROM members WHERE id = $1`, id); err != nil {
+		t.Fatalf("delete member: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM newsletter_optins) + (SELECT count(*) FROM newsletter_sends)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows left after member delete: n=%d err=%v", n, err)
+	}
+}

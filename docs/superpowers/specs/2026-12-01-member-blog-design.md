@@ -161,7 +161,12 @@ they wrote each step, and the blog actually works end to end locally.
   renewed with a refresh token, not by sliding.
 - **Refresh token:** random 32-byte token in an `HttpOnly`, `Secure`,
   `SameSite=Lax` cookie named `__Host-refresh` with `Path=/`. The DB stores its
-  SHA-256 hash with a 30-day expiry and a `family_id` (one per sign-in).
+  SHA-256 hash with an expiry and a `family_id` (one per sign-in).
+- **Total lifetime:** a sign-in lasts at most 30 days. Only a sign-in sets that
+  end; a refresh token issued by a renewal inherits the expiry of the token it
+  replaces, and no session outlives it. The cookie's `Max-Age` is still counted
+  from when it was set, so a browser may keep a cookie the server no longer
+  accepts. Expired rows are not cleaned up yet.
 - **Renewal:** there is no refresh endpoint. When a request has no live session
   but carries a refresh token, the session middleware renews it and serves the
   request as that member. Static assets and the health check never renew.
@@ -173,7 +178,10 @@ they wrote each step, and the blog actually works end to end locally.
   within 10 seconds of its first use is treated as a parallel request: it gets
   a new session token only. After that, reuse revokes every token in the family
   and the request continues signed out. The accepted risk: a stolen token
-  replayed inside those 10 seconds obtains one 15-minute session.
+  replayed inside those 10 seconds obtains one 15-minute session. A revocation for reuse
+  is logged as a warning with the member and family ids only. A renewal whose
+  response is lost therefore signs the member out at the next renewal; that is
+  accepted rather than letting a used token be replaced (decided 2026-12-07).
 - Session ID rotates on sign-in, and a successful sign-in (password or
   provider) revokes the sign-in the browser already had. Sign-out finds the
   family from the refresh token (used or not) and deletes its session and
@@ -189,7 +197,9 @@ and PKCE; the provider adapters differ only in URLs, scopes and profile fields.
 **Google:** scope `openid email`; authorize at
 `accounts.google.com/o/oauth2/v2/auth`, token at `oauth2.googleapis.com/token`,
 profile from the ID token's `sub`, `email` and `email_verified` claims. Only
-`email_verified = true` may link or create an account. The Google flow also
+`email_verified = true` on an address Google is authoritative for (`@gmail.com`,
+or a Workspace account with the `hd` claim) may link or create an account
+(decided 2026-12-07); an already linked account signs in either way. The Google flow also
 sends a `nonce` and checks it in the ID token.
 
 **GitHub:**
@@ -209,7 +219,11 @@ sends a `nonce` and checks it in the ID token.
   (`POST /verify`) uses the token, so mail scanners that fetch links do not
   verify anyone. Unverified members can sign in but are not linked to OAuth
   accounts and cannot buy a plan until verified.
-- Password reset: same token mechanism, invalidates other sessions.
+- Password reset: same token mechanism, invalidates other sessions. Requests
+  are limited per IP (5 per hour) and to 3 per hour per account (beyond that nothing is
+  sent, silently). Only one reset link is live at a time. The member gets a
+  notification mail after a reset. A reset-request response takes at least
+  3 seconds, and sending its mail times out after 2.5 seconds.
 - Basic sign-in rate limiting: 10 per 15 minutes per IP plus 100 per hour per
   account.
 

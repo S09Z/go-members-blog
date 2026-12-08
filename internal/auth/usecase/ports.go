@@ -16,14 +16,22 @@ import (
 const (
 	VerifyTokenTTL = 24 * time.Hour
 	ResetTokenTTL  = 30 * time.Minute
-	// SessionTTL is the whole life of a session: using it does not extend it.
+	// SessionTTL is the longest life of a session: using it does not extend it.
 	SessionTTL = 15 * time.Minute
-	// RefreshTTL runs from the issue of each refresh token.
+	// RefreshTTL is the longest a sign-in lasts. It runs from the sign-in:
+	// renewals pass its end on to the tokens they issue, and no session outlives
+	// it.
 	RefreshTTL = 30 * 24 * time.Hour
 	// ReuseGrace is how long after its first use a refresh token still renews a
 	// session, for requests the browser sent at the same moment. Later use is
 	// treated as theft.
 	ReuseGrace = 10 * time.Second
+	// ResetMailTimeout bounds sending a reset link. It stays under the reset
+	// response's minimum time, so a slow mail server does not show which
+	// addresses are registered.
+	ResetMailTimeout = 2500 * time.Millisecond
+	// noticeTimeout bounds the mail sent after a password reset.
+	noticeTimeout = 10 * time.Second
 )
 
 // PasswordHasher hashes and verifies passwords.

@@ -1,2 +1,4 @@
-@import "tailwindcss";
+/* Only templ views are scanned, so docs and other files cannot change app.css.
+   Class names written elsewhere (e.g. in .go files) need their own @source. */
+@import "tailwindcss" source(none);
 @source "../../../**/*.templ";
